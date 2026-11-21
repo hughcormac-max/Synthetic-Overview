@@ -10,4 +10,4 @@ In a world plagued by extreme inequality, corporate oligarchy, and environmental
 
 ## 🛠️ Agentic Development & Documentation
 
-For workspace guidelines and agentic development rules, refer to [AGENTS.md](AGENTS.md). Long-term project architecture, specifications, and domain research are maintained in the external Memory Palace.
+For workspace guidelines and agentic development rules, refer to [AGENTS.md](AGENTS.md).

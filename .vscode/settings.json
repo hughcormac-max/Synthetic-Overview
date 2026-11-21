@@ -3,8 +3,7 @@
     "**/node_modules": true,
     "**/dist": true,
     "**/build": true,
-    "**/.git": true,
-    "**/.agents/work/**": false
+    "**/.git": true
   },
   "files.watcherExclude": {
     "**/node_modules/**": true,

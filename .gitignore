@@ -89,12 +89,3 @@ $RECYCLE.BIN/
 .history/
 *.sublime-project
 *.sublime-workspace
-
-# Antigravity Ephemeral Workbench & Agent Scratch Directories
-.agents/work/*
-!.agents/work/.gitkeep
-.agents/scratch/
-.antigravity/scratch/
-brain/
-scratch/
-.system_generated/
