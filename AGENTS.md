@@ -57,7 +57,7 @@ This document establishes repository guidelines, architectural boundaries, core 
 | :--- | :--- | :--- |
 | `AGENTS.md` | Master agent grounding & engineering invariants | [AGENTS.md](AGENTS.md) |
 | `README.md` | Human-facing repository overview | [README.md](README.md) |
-| `.vscode/` | Workspace editor & sandbox configuration | [settings.json](.vscode/settings.json), [extensions.json](.vscode/extensions.json) |
+| `.vscode/` | Workspace editor & sandbox configuration | [settings.json](.vscode/settings.json) |
 
 ---
 
