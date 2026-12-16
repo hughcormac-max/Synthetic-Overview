@@ -1,0 +1,16 @@
+[package]
+name = "sim_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy_ecs.workspace = true
+glam.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true

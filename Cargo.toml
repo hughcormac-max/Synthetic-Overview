@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/sim_core",
+    "crates/sim_data",
+    "crates/client_wgpu",
+    "tools/earth_baker",
+]
+default-members = [
+    "crates/sim_core",
+    "crates/sim_data",
+    "crates/client_wgpu",
+    "tools/earth_baker",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+
+[workspace.dependencies]
+# Internal workspace crates
+sim_core = { path = "crates/sim_core" }
+sim_data = { path = "crates/sim_data" }
+
+# Simulation core
+bevy_ecs = "0.20.1"
+glam = "0.34.3"
+smallvec = "1.15"
+thiserror = "2.0"
+
+# Offline GIS baker
+clap = { version = "4.6", features = ["derive"] }
+image = "0.25"
+tiff = "0.11"
+
+# Native Windows wgpu client (versions matched to egui 0.38.1)
+wgpu = "30.0"
+winit = "0.30.13"
+egui = "0.38.1"
+egui-wgpu = "0.38.1"
+egui-winit = "0.38.1"
+bytemuck = { version = "1.25", features = ["derive"] }
+pollster = "1.0"
+env_logger = "0.11"
+log = "0.4"
+
+# Fast runtime in debug builds for heavy deps while keeping workspace crate rebuilds fast
+[profile.dev.package."*"]
+opt-level = 2

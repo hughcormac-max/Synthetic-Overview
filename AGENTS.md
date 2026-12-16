@@ -23,7 +23,7 @@ This document establishes repository guidelines, architectural boundaries, core 
    - Public APIs, data models, and service boundaries must declare explicit type contracts.
 
 3. **Strict Layer Separation:**
-   - Decouple Domain / Core Simulation Engine, Application / Orchestration, Infrastructure / I/O, and Presentation / 3D WebGPU Client.
+   - Decouple Domain / Core Simulation Engine, Application / Orchestration, Infrastructure / I/O, and Presentation / Native Rust 3D `wgpu` Client.
    - Core simulation models and calculation pipelines must have **zero external I/O or UI/rendering dependencies**. State transformations and calculation pipelines must be pure, deterministic functions without side effects.
 
 4. **Code Quality & Immutability Standards:**

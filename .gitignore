@@ -47,6 +47,9 @@ htmlcov/
 **/*.rs.bk
 *.pdb
 
+# Synthetic Overview Offline Raw GIS Datasets (re-bake via tools/earth_baker)
+/data_raw/
+
 # Go
 /bin/
 /pkg/
