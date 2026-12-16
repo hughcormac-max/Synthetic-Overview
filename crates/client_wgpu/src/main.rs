@@ -1,33 +1,38 @@
+#![forbid(unsafe_code)]
+
 //! Native Windows 64-bit Rust `wgpu` point-cloud & symbolic telemetry client.
 
 mod app;
 mod camera;
+mod gpu_session;
 mod hud;
+mod input;
 mod picking;
 mod renderer;
+mod scene;
+mod scene_inspect;
+mod scene_render;
+mod spatial_grid;
+mod time_fmt;
+mod world_driver;
 
 use app::ClientApp;
-use camera::compute_surface_lod_count;
-use sim_core::{EARTH_NODE_COUNT, EARTH_RADIUS_KM};
+use winit::event_loop::{ControlFlow, EventLoop};
 
 fn main() {
     env_logger::init();
-    let app = ClientApp::new();
-    let origin_rte = app.camera.world_to_rte(glam::DVec3::ZERO);
-    let earth_lod = compute_surface_lod_count(
-        EARTH_RADIUS_KM,
-        app.camera.distance_km,
-        1080.0,
-        app.camera.fov_y_rad,
-        6.0,
-        EARTH_NODE_COUNT,
-    );
+    let event_loop = EventLoop::new().expect("create native winit EventLoop");
+    event_loop.set_control_flow(ControlFlow::Poll);
+
+    let mut app = ClientApp::new();
     log::info!(
-        "Synthetic Overview client_wgpu scaffold initialized (bodies={}, focus={:?}, lens={:?}, origin_rte={:?}, earth_lod={})",
+        "Launching Synthetic Overview client (bodies={}, focus={:?}, lens={:?})",
         app.body_count(),
         app.camera.focus_body,
         app.hud.lens,
-        origin_rte,
-        earth_lod,
     );
+
+    if let Err(err) = event_loop.run_app(&mut app) {
+        log::error!("Event loop terminated with error: {err}");
+    }
 }

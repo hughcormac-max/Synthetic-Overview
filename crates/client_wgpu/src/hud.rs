@@ -1,15 +1,49 @@
-use sim_core::{AstroNodeId, TelemetryLens};
+use egui::{
+    Align2, Area, Button, Color32, CornerRadius, FontId, Frame, Id, Margin, Panel, RichText,
+    ScrollArea, Shadow, Stroke, Ui, Visuals,
+};
+use sim_core::{AstroNodeId, BodyKind, SimClock, TelemetryLens};
 
 use crate::picking::PickTarget;
+use crate::scene::SceneState;
+use crate::scene_inspect::{TargetTelemetry, inspect_target};
+use crate::time_fmt::{format_distance_km, format_sim_utc};
+
+const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(12, 14, 18, 228);
+const WIDGET_BG: Color32 = Color32::from_rgb(22, 26, 32);
+const WIDGET_HOVER_BG: Color32 = Color32::from_rgb(36, 41, 49);
+const WIDGET_ACTIVE_BG: Color32 = Color32::from_rgb(56, 62, 70);
+const HAIRLINE: Color32 = Color32::from_rgb(74, 80, 88);
+const BONE_WHITE: Color32 = Color32::from_rgb(235, 230, 217);
+const DIM_SLATE: Color32 = Color32::from_rgb(152, 156, 162);
+
+/// Time-dilation presets spanning `1 ms/s .. 1 d/s`.
+const TIME_PRESETS: [(&str, f64); 6] = [
+    ("1ms/s", 0.001),
+    ("1s/s", 1.0),
+    ("1m/s", 60.0),
+    ("1h/s", 3_600.0),
+    ("6h/s", 21_600.0),
+    ("1d/s", 86_400.0),
+];
 
 /// State for the strictly monotone `egui-wgpu` telemetry overlay.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct HudState {
     pub lens: TelemetryLens,
     pub focused_body: AstroNodeId,
     pub hovered: Option<PickTarget>,
     pub selected: Option<PickTarget>,
+    pub body_list_open: bool,
+}
+
+/// User actions emitted by the HUD for `ClientApp` to apply cleanly.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct HudActions {
+    pub toggle_pause: bool,
+    pub set_time_scale: Option<f64>,
+    pub set_lens: Option<TelemetryLens>,
+    pub focus_body: Option<AstroNodeId>,
 }
 
 impl HudState {
@@ -19,6 +53,215 @@ impl HudState {
             focused_body,
             hovered: None,
             selected: None,
+            body_list_open: true,
         }
     }
+
+    /// Applies strictly monotone dark charcoal/slate/bone-white telemetry styling to `egui`.
+    pub fn configure_style(ctx: &egui::Context) {
+        let mut visuals = Visuals::dark();
+        visuals.override_text_color = Some(BONE_WHITE);
+        visuals.panel_fill = PANEL_BG;
+        visuals.window_fill = PANEL_BG;
+        visuals.window_stroke = Stroke::new(1.0, HAIRLINE);
+        visuals.window_corner_radius = CornerRadius::ZERO;
+        visuals.window_shadow = Shadow::NONE;
+        visuals.popup_shadow = Shadow::NONE;
+        visuals.selection.bg_fill = WIDGET_ACTIVE_BG;
+        visuals.selection.stroke = Stroke::new(1.0, BONE_WHITE);
+
+        for widget in [
+            &mut visuals.widgets.noninteractive,
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            widget.corner_radius = CornerRadius::ZERO;
+            widget.bg_stroke = Stroke::new(1.0, HAIRLINE);
+            widget.fg_stroke = Stroke::new(1.0, BONE_WHITE);
+        }
+        visuals.widgets.noninteractive.bg_fill = PANEL_BG;
+        visuals.widgets.inactive.bg_fill = WIDGET_BG;
+        visuals.widgets.hovered.bg_fill = WIDGET_HOVER_BG;
+        visuals.widgets.active.bg_fill = WIDGET_ACTIVE_BG;
+        visuals.widgets.open.bg_fill = WIDGET_ACTIVE_BG;
+
+        ctx.set_visuals(visuals);
+    }
+
+    /// Renders the top telemetry bar, collapsible left body catalog, and bottom-right inspector.
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        clock: SimClock,
+        camera_dist_km: f64,
+        scene: &SceneState,
+    ) -> HudActions {
+        let mut actions = HudActions::default();
+        self.draw_top_bar(ui, clock, &mut actions);
+        if self.body_list_open {
+            self.draw_body_list(ui, scene, &mut actions);
+        }
+        self.draw_inspector(ui, camera_dist_km, scene);
+        actions
+    }
+
+    fn draw_top_bar(&mut self, ui: &mut Ui, clock: SimClock, actions: &mut HudActions) {
+        let frame = Frame::new()
+            .fill(PANEL_BG)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .inner_margin(Margin::symmetric(8, 4));
+
+        Panel::top("telemetry_top_bar")
+            .resizable(false)
+            .frame(frame)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let toggle_lbl = if self.body_list_open {
+                        "[-] BODIES"
+                    } else {
+                        "[+] BODIES"
+                    };
+                    if mono_button(ui, toggle_lbl, self.body_list_open) {
+                        self.body_list_open = !self.body_list_open;
+                    }
+                    ui.separator();
+
+                    ui.label(mono_text(&format_sim_utc(clock.sim_time_sec), BONE_WHITE));
+                    let pause_lbl = if clock.paused { "PAUSED" } else { "LIVE" };
+                    if mono_button(ui, pause_lbl, clock.paused) {
+                        actions.toggle_pause = true;
+                    }
+                    ui.separator();
+
+                    for (label, scale) in TIME_PRESETS {
+                        let active = (clock.time_scale - scale).abs() <= scale * 1.0e-6;
+                        if mono_button(ui, label, active) {
+                            actions.set_time_scale = Some(scale);
+                        }
+                    }
+
+                    ui.separator();
+                    let bone_active = self.lens == TelemetryLens::BoneWhite;
+                    if mono_button(ui, "BONE WHITE", bone_active) {
+                        actions.set_lens = Some(TelemetryLens::BoneWhite);
+                    }
+                    if mono_button(ui, "GEOGRAPHY", !bone_active) {
+                        actions.set_lens = Some(TelemetryLens::Geography);
+                    }
+                });
+            });
+    }
+
+    fn draw_body_list(&self, ui: &mut Ui, scene: &SceneState, actions: &mut HudActions) {
+        let frame = Frame::new()
+            .fill(PANEL_BG)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .inner_margin(Margin::symmetric(8, 6));
+
+        Panel::left("body_catalog_panel")
+            .resizable(false)
+            .exact_size(188.0)
+            .frame(frame)
+            .show(ui, |ui| {
+                ui.label(mono_text("SOLAR SYSTEM CATALOG", DIM_SLATE));
+                ui.separator();
+                ScrollArea::vertical().show(ui, |ui| {
+                    for body in &scene.bodies {
+                        let focused = body.node.id == self.focused_body;
+                        let prefix = match body.node.kind {
+                            BodyKind::Star => "",
+                            BodyKind::Planet => " ",
+                            BodyKind::Moon => "   ",
+                        };
+                        let marker = if focused { ">" } else { " " };
+                        let tag = match body.node.kind {
+                            BodyKind::Star => "STR",
+                            BodyKind::Planet => "PLN",
+                            BodyKind::Moon => "MON",
+                        };
+                        let label = format!("{marker}{prefix}{:<10} {tag}", body.node.name);
+                        if mono_button(ui, &label, focused) {
+                            actions.focus_body = Some(body.node.id);
+                        }
+                    }
+                });
+            });
+    }
+
+    fn draw_inspector(&self, ui: &Ui, camera_dist_km: f64, scene: &SceneState) {
+        let selected_info = self.selected.and_then(|t| inspect_target(scene, t));
+        let hovered_info = self
+            .hovered
+            .filter(|h| Some(*h) != self.selected)
+            .and_then(|t| inspect_target(scene, t));
+
+        let focus_name = scene
+            .index_of(self.focused_body)
+            .map_or("UNKNOWN", |idx| scene.bodies[idx].node.name);
+
+        let frame = Frame::new()
+            .fill(PANEL_BG)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .inner_margin(Margin::symmetric(10, 8));
+
+        Area::new(Id::unique("telemetry_inspector"))
+            .anchor(Align2::RIGHT_BOTTOM, [-12.0, -12.0])
+            .show(ui.ctx(), |ui| {
+                frame.show(ui, |ui| {
+                    ui.set_min_width(240.0);
+                    ui.set_max_width(270.0);
+
+                    if let Some(sel) = &selected_info {
+                        draw_telemetry_block(ui, "SELECTED", sel);
+                    }
+                    if let Some(hov) = &hovered_info {
+                        if selected_info.is_some() {
+                            ui.separator();
+                        }
+                        draw_telemetry_block(ui, "HOVERED", hov);
+                    }
+                    if selected_info.is_none() && hovered_info.is_none() {
+                        ui.label(mono_text("TELEMETRY INSPECTOR", DIM_SLATE));
+                        ui.label(mono_text("HOVER OR CLICK TARGET", BONE_WHITE));
+                    }
+
+                    ui.separator();
+                    let cam_line = format!(
+                        "FOCUS {} // RNG {}",
+                        focus_name.to_uppercase(),
+                        format_distance_km(camera_dist_km)
+                    );
+                    ui.label(mono_text(&cam_line, DIM_SLATE));
+                });
+            });
+    }
+}
+
+fn draw_telemetry_block(ui: &mut Ui, header: &str, info: &TargetTelemetry) {
+    ui.label(mono_text(
+        &format!("{header} // {}", info.subtitle),
+        DIM_SLATE,
+    ));
+    ui.label(mono_text(&info.title, BONE_WHITE));
+    for line in &info.lines {
+        ui.label(mono_text(line, BONE_WHITE));
+    }
+}
+
+fn mono_text(text: &str, color: Color32) -> RichText {
+    RichText::new(text)
+        .font(FontId::monospace(11.5))
+        .color(color)
+}
+
+fn mono_button(ui: &mut Ui, label: &str, active: bool) -> bool {
+    let fill = if active { WIDGET_ACTIVE_BG } else { WIDGET_BG };
+    let stroke = Stroke::new(1.0, if active { BONE_WHITE } else { HAIRLINE });
+    let btn = Button::new(mono_text(label, BONE_WHITE))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::ZERO);
+    ui.add(btn).clicked()
 }
