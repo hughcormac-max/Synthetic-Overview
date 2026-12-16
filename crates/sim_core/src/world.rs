@@ -1,9 +1,12 @@
-use bevy_ecs::prelude::{Component, World};
+use std::collections::HashMap;
+use std::f64::consts::TAU;
+
+use bevy_ecs::prelude::{Component, Entity, World};
 use glam::{DVec3, Vec3};
 use smallvec::SmallVec;
 
 use crate::clock::SimClock;
-use crate::ephemeris::{KeplerianElements, evaluate_keplerian_state};
+use crate::ephemeris::{KeplerianElements, OrbitalState, evaluate_keplerian_state};
 use crate::types::{AstroNodeId, BodyKind, SimError, SurfaceDomain, SurfaceNodeId};
 
 /// Planetary-scale baseline constants for a Solar System astronomical body (`AstroNode`).
@@ -61,26 +64,106 @@ pub fn build_simulation_world(bodies: Vec<AstroNode>) -> World {
     world
 }
 
-/// Advances `SimClock` and updates all `AstroPosition` components hierarchically
-/// (stars -> planets -> moons).
-///
-/// Contract stub: hierarchical parent-before-child evaluation & axial spin owned by `@sim-core`.
-pub fn step_ephemeris(world: &mut World, real_dt_sec: f64) -> Result<(), SimError> {
-    let dt_j2000 = {
-        let mut clock = world.resource_mut::<SimClock>();
-        clock.advance(real_dt_sec);
-        clock.seconds_since_j2000()
-    };
+struct BodyStepRecord {
+    entity: Entity,
+    parent_id: Option<AstroNodeId>,
+    local: OrbitalState,
+    spin_angle_rad: f64,
+}
 
-    let mut query = world.query::<(&AstroNode, &mut AstroPosition)>();
-    for (node, mut pos) in query.iter_mut(world) {
-        if let Some(orbit) = &node.orbit {
-            let state = evaluate_keplerian_state(orbit, dt_j2000)?;
+fn compute_spin_angle_rad(sim_time_sec: f64, rotation_period_sec: f64) -> f64 {
+    if !rotation_period_sec.is_finite() || rotation_period_sec == 0.0 {
+        return 0.0;
+    }
+    (TAU * (sim_time_sec / rotation_period_sec)).rem_euclid(TAU)
+}
+
+fn resolve_heliocentric_states(
+    records: &[BodyStepRecord],
+    id_to_idx: &HashMap<AstroNodeId, usize>,
+) -> Result<Vec<OrbitalState>, SimError> {
+    let mut resolved: Vec<Option<OrbitalState>> = vec![None; records.len()];
+    let mut in_stack = vec![false; records.len()];
+    let mut chain = Vec::new();
+
+    for start in 0..records.len() {
+        if resolved[start].is_some() {
+            continue;
+        }
+
+        let mut cur = start;
+        while resolved[cur].is_none() {
+            if in_stack[cur] {
+                return Err(SimError::InvalidOrbit("cyclic parent hierarchy"));
+            }
+            in_stack[cur] = true;
+            chain.push(cur);
+
+            match records[cur].parent_id {
+                None => break,
+                Some(pid) => {
+                    cur = *id_to_idx.get(&pid).ok_or(SimError::InvalidBodyId(pid.0))?;
+                }
+            }
+        }
+
+        while let Some(idx) = chain.pop() {
+            in_stack[idx] = false;
+            let parent_state = match records[idx].parent_id {
+                None => OrbitalState::default(),
+                Some(pid) => resolved[id_to_idx[&pid]].unwrap_or_default(),
+            };
+            resolved[idx] = Some(OrbitalState {
+                position_km: parent_state.position_km + records[idx].local.position_km,
+                velocity_km_s: parent_state.velocity_km_s + records[idx].local.velocity_km_s,
+            });
+        }
+    }
+
+    Ok(resolved
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect())
+}
+
+/// Advances `SimClock` and updates all `AstroPosition` components hierarchically
+/// (stars -> planets -> moons) regardless of ECS spawn order, and updates `spin_angle_rad`.
+pub fn step_ephemeris(world: &mut World, real_dt_sec: f64) -> Result<(), SimError> {
+    let mut next_clock = *world.resource::<SimClock>();
+    next_clock.advance(real_dt_sec);
+    let dt_j2000 = next_clock.seconds_since_j2000();
+    let sim_time_sec = next_clock.sim_time_sec;
+
+    let mut records = Vec::new();
+    let mut id_to_idx = HashMap::new();
+
+    {
+        let mut query = world.query::<(Entity, &AstroNode)>();
+        for (entity, node) in query.iter(world) {
+            let local = match &node.orbit {
+                Some(orbit) => evaluate_keplerian_state(orbit, dt_j2000)?,
+                None => OrbitalState::default(),
+            };
+            let spin_angle_rad = compute_spin_angle_rad(sim_time_sec, node.rotation_period_sec);
+            let idx = records.len();
+            id_to_idx.insert(node.id, idx);
+            records.push(BodyStepRecord {
+                entity,
+                parent_id: node.parent_id,
+                local,
+                spin_angle_rad,
+            });
+        }
+    }
+
+    let heliocentric = resolve_heliocentric_states(&records, &id_to_idx)?;
+    *world.resource_mut::<SimClock>() = next_clock;
+
+    for (record, state) in records.iter().zip(heliocentric) {
+        if let Some(mut pos) = world.get_mut::<AstroPosition>(record.entity) {
             pos.heliocentric_km = state.position_km;
             pos.velocity_km_s = state.velocity_km_s;
-        } else {
-            pos.heliocentric_km = DVec3::ZERO;
-            pos.velocity_km_s = DVec3::ZERO;
+            pos.spin_angle_rad = record.spin_angle_rad;
         }
     }
 

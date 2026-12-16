@@ -60,3 +60,63 @@ impl SimClock {
         J2000_TO_2030_SEC + self.sim_time_sec
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_scale_enforces_min_max_and_finiteness() {
+        let mut clock = SimClock::default();
+        assert_eq!(clock.set_time_scale(MIN_TIME_SCALE), Ok(()));
+        assert!((clock.time_scale - MIN_TIME_SCALE).abs() < f64::EPSILON);
+
+        assert_eq!(clock.set_time_scale(MAX_TIME_SCALE), Ok(()));
+        assert!((clock.time_scale - MAX_TIME_SCALE).abs() < f64::EPSILON);
+
+        for invalid in [
+            0.0,
+            -1.0,
+            MIN_TIME_SCALE * 0.5,
+            MAX_TIME_SCALE + 1.0,
+            f64::INFINITY,
+        ] {
+            assert_eq!(
+                clock.set_time_scale(invalid),
+                Err(SimError::InvalidTimeScale(invalid))
+            );
+        }
+        assert!(matches!(
+            clock.set_time_scale(f64::NAN),
+            Err(SimError::InvalidTimeScale(v)) if v.is_nan()
+        ));
+        assert!((clock.time_scale - MAX_TIME_SCALE).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn advance_respects_pause_scale_and_valid_dt() {
+        let mut clock = SimClock::default();
+        assert!((clock.seconds_since_j2000() - J2000_TO_2030_SEC).abs() < f64::EPSILON);
+
+        clock.set_time_scale(100.0).expect("valid scale");
+        clock.advance(2.5);
+        assert!((clock.sim_time_sec - 250.0).abs() < 1.0e-12);
+        assert!((clock.seconds_since_j2000() - (J2000_TO_2030_SEC + 250.0)).abs() < 1.0e-9);
+
+        clock.advance(0.0);
+        clock.advance(-5.0);
+        clock.advance(f64::NAN);
+        clock.advance(f64::INFINITY);
+        assert!((clock.sim_time_sec - 250.0).abs() < 1.0e-12);
+
+        clock.toggle_pause();
+        assert!(clock.paused);
+        clock.advance(10.0);
+        assert!((clock.sim_time_sec - 250.0).abs() < 1.0e-12);
+
+        clock.toggle_pause();
+        assert!(!clock.paused);
+        clock.advance(1.0);
+        assert!((clock.sim_time_sec - 350.0).abs() < 1.0e-12);
+    }
+}
