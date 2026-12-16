@@ -1,6 +1,9 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use egui::{
-    Align2, Area, Button, Color32, CornerRadius, FontId, Frame, Id, Margin, Panel, RichText,
-    ScrollArea, Shadow, Stroke, Ui, Visuals,
+    Align2, Area, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
+    Frame, Id, Margin, Panel, RichText, ScrollArea, Shadow, Stroke, Ui, Visuals,
 };
 use sim_core::{AstroNodeId, BodyKind, SimClock, TelemetryLens};
 
@@ -88,6 +91,7 @@ impl HudState {
         visuals.widgets.open.bg_fill = WIDGET_ACTIVE_BG;
 
         ctx.set_visuals(visuals);
+        configure_system_fonts(ctx);
     }
 
     /// Renders the top telemetry bar, collapsible left body catalog, and bottom-right inspector.
@@ -264,4 +268,35 @@ fn mono_button(ui: &mut Ui, label: &str, active: bool) -> bool {
         .stroke(stroke)
         .corner_radius(CornerRadius::ZERO);
     ui.add(btn).clicked()
+}
+
+fn configure_system_fonts(ctx: &egui::Context) {
+    let win_dir = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let fonts_dir = win_dir.join("Fonts");
+    let candidates = ["CascadiaMono.ttf", "consola.ttf", "lucon.ttf"];
+
+    for name in candidates {
+        let path = fonts_dir.join(name);
+        if let Ok(bytes) = std::fs::read(&path) {
+            let mut defs = FontDefinitions::default();
+            defs.font_data
+                .insert("telemetry_mono".to_owned(), Arc::new(FontData::from_owned(bytes)));
+            defs.families
+                .entry(FontFamily::Monospace)
+                .or_default()
+                .insert(0, "telemetry_mono".to_owned());
+            defs.families
+                .entry(FontFamily::Proportional)
+                .or_default()
+                .insert(0, "telemetry_mono".to_owned());
+            ctx.set_fonts(defs);
+            log::info!("Loaded HUD telemetry font from {}", path.display());
+            return;
+        }
+    }
+
+    log::warn!(
+        "No Windows monospace system font found under {}; HUD text may not render",
+        fonts_dir.display()
+    );
 }

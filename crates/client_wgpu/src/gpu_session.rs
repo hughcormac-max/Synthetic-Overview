@@ -136,14 +136,6 @@ impl GpuSession {
         camera_dist_km: f64,
     ) -> HudActions {
         let mut actions = HudActions::default();
-        let raw_input = self.egui_state.take_egui_input(&self.window);
-        let clock = scene.clock();
-        let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
-            actions = hud.draw(ui, clock, camera_dist_km, scene);
-        });
-        self.egui_state
-            .handle_platform_output(&self.window, full_output.platform_output);
-
         let (surface_texture, needs_reconfigure) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex) => (tex, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(tex) => (tex, true),
@@ -157,6 +149,14 @@ impl GpuSession {
                 return actions;
             }
         };
+
+        let raw_input = self.egui_state.take_egui_input(&self.window);
+        let clock = scene.clock();
+        let mut full_output = self.egui_ctx.run_ui(raw_input, |ui| {
+            actions = hud.draw(ui, clock, camera_dist_km, scene);
+        });
+        self.egui_state
+            .handle_platform_output(&self.window, full_output.platform_output);
 
         let target_view = surface_texture
             .texture
@@ -179,10 +179,10 @@ impl GpuSession {
         let paint_jobs = self
             .egui_ctx
             .tessellate(full_output.shapes, full_output.pixels_per_point);
-        for (id, deltas) in &full_output.textures_delta.set {
-            for delta in deltas {
+        for (id, deltas) in std::mem::take(&mut full_output.textures_delta.set) {
+            for delta in &deltas {
                 self.egui_renderer
-                    .update_texture(&self.device, &self.queue, *id, delta);
+                    .update_texture(&self.device, &self.queue, id, delta);
             }
         }
 
@@ -228,9 +228,10 @@ impl GpuSession {
         );
         self.queue.present(surface_texture);
 
-        for id in &full_output.textures_delta.free {
-            self.egui_renderer.free_texture(id);
+        for id in std::mem::take(&mut full_output.textures_delta.free) {
+            self.egui_renderer.free_texture(&id);
         }
+        full_output.textures_delta.clear();
         if needs_reconfigure {
             self.surface.configure(&self.device, &self.surface_config);
         }
