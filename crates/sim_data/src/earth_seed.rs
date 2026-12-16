@@ -112,10 +112,15 @@ impl EarthSeed {
             u64::from_le_bytes(bytes[16..24].try_into().expect("8-byte checksum slice"));
 
         let payload = &bytes[EARTH_SEED_HEADER_BYTES..];
-        let expected_len = node_count as usize * EARTH_SEED_RECORD_BYTES;
+        let Some(expected_len) = (node_count as usize).checked_mul(EARTH_SEED_RECORD_BYTES) else {
+            return Err(DataError::ByteLengthMismatch {
+                expected: usize::MAX,
+                actual: bytes.len(),
+            });
+        };
         if payload.len() != expected_len {
             return Err(DataError::ByteLengthMismatch {
-                expected: EARTH_SEED_HEADER_BYTES + expected_len,
+                expected: EARTH_SEED_HEADER_BYTES.saturating_add(expected_len),
                 actual: bytes.len(),
             });
         }
@@ -185,44 +190,4 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn earth_seed_round_trip_and_checksum() {
-        let seed = EarthSeed {
-            node_count: 2,
-            records: vec![
-                EarthNodeRecord {
-                    elevation_m: -3_850.5,
-                    ruggedness: 0.12,
-                    geo_rgb: [18, 46, 92],
-                    substrate: SurfaceDomain::Hydrospheric,
-                    land_fraction: 0.0,
-                },
-                EarthNodeRecord {
-                    elevation_m: 1_240.0,
-                    ruggedness: 0.64,
-                    geo_rgb: [94, 118, 74],
-                    substrate: SurfaceDomain::Lithic,
-                    land_fraction: 1.0,
-                },
-            ],
-        };
-
-        let mut encoded = seed.to_bytes().expect("serialize seed");
-        assert_eq!(
-            encoded.len(),
-            EARTH_SEED_HEADER_BYTES + 2 * EARTH_SEED_RECORD_BYTES
-        );
-        let decoded = EarthSeed::from_bytes(&encoded).expect("deserialize seed");
-        assert_eq!(decoded, seed);
-
-        // Corrupt a payload byte and confirm checksum catches it
-        encoded[EARTH_SEED_HEADER_BYTES] ^= 0xFF;
-        assert!(matches!(
-            EarthSeed::from_bytes(&encoded),
-            Err(DataError::ChecksumMismatch { .. })
-        ));
-    }
-}
+mod tests;
