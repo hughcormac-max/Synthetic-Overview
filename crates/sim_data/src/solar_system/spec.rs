@@ -1,4 +1,4 @@
-use sim_core::{AstroNode, AstroNodeId, BodyKind, KeplerianElements, curve_a_node_count};
+use sim_core::{AstroNode, AstroNodeId, BodyKind, BodyTier, KeplerianElements, tier_node_count};
 
 /// Exact IAU 2012 Astronomical Unit in kilometers.
 pub(super) const AU_KM: f64 = 149_597_870.7;
@@ -42,6 +42,7 @@ pub(super) struct BodySpec {
     pub id: AstroNodeId,
     pub name: &'static str,
     pub kind: BodyKind,
+    pub tier: BodyTier,
     pub parent_id: Option<AstroNodeId>,
     pub radius_km: f64,
     pub mass_kg: f64,
@@ -57,12 +58,13 @@ impl BodySpec {
             id: self.id,
             name: self.name,
             kind: self.kind,
+            tier: self.tier,
             parent_id: self.parent_id,
             radius_km: self.radius_km,
             mass_kg: self.mass_kg,
             axial_tilt_rad: self.axial_tilt_deg.to_radians(),
             rotation_period_sec: self.rotation_period_sec,
-            node_count: curve_a_node_count(self.radius_km),
+            node_count: tier_node_count(self.tier, self.radius_km),
             default_rgb: self.default_rgb,
             orbit: self.orbit.map(OrbitDeg::into_keplerian),
         }

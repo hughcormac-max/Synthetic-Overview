@@ -19,6 +19,21 @@ pub enum BodyKind {
     Moon,
 }
 
+/// Strategic gameplay & surface-resolution tier determining a body's Fibonacci `SurfaceNode` count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BodyTier {
+    /// Host star photosphere / solar telemetry shell (`36,000` nodes).
+    Star,
+    /// Inhabited Earth homeworld (`32,000` nodes, `~126 km` spacing).
+    Homeworld,
+    /// Primary expansion theaters, Venus, and gas/ice giants (`12,000` nodes).
+    PrimaryWorld,
+    /// Secondary moons and dwarf planets (`2,500` nodes).
+    SecondaryBody,
+    /// Small asteroids, comets, and tiny moons (`1..=50` nodes via `220 km^2` area floor).
+    SmallBody,
+}
+
 /// Physical surface substrate classification (`NodeEnvironment.substrate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]

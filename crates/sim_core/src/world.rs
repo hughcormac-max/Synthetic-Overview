@@ -7,7 +7,7 @@ use smallvec::SmallVec;
 
 use crate::clock::SimClock;
 use crate::ephemeris::{KeplerianElements, OrbitalState, evaluate_keplerian_state};
-use crate::types::{AstroNodeId, BodyKind, SimError, SurfaceDomain, SurfaceNodeId};
+use crate::types::{AstroNodeId, BodyKind, BodyTier, SimError, SurfaceDomain, SurfaceNodeId};
 
 /// Planetary-scale baseline constants for a Solar System astronomical body (`AstroNode`).
 #[derive(Component, Debug, Clone)]
@@ -15,6 +15,7 @@ pub struct AstroNode {
     pub id: AstroNodeId,
     pub name: &'static str,
     pub kind: BodyKind,
+    pub tier: BodyTier,
     pub parent_id: Option<AstroNodeId>,
     pub radius_km: f64,
     pub mass_kg: f64,

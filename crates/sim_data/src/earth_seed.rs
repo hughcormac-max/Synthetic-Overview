@@ -27,7 +27,7 @@ pub struct EarthNodeRecord {
     pub land_fraction: f32,
 }
 
-/// Compact deterministic geographic seed for Earth (`8,000` nodes = `160,024` bytes).
+/// Compact deterministic geographic seed for Earth (`32,000` nodes = `640,024` bytes).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EarthSeed {
     pub node_count: u32,

@@ -10,8 +10,8 @@ use sim_data::{EarthNodeRecord, EarthSeed};
 
 use crate::raster::{ElevationRaster, RgbRaster};
 
-/// Effective Earth node footprint radius in kilometers (`~126 km` for 8,000 nodes).
-pub const DEFAULT_FOOTPRINT_RADIUS_KM: f64 = 126.0;
+/// Effective Earth node footprint radius in kilometers (`~63 km` for 32,000 nodes).
+pub const DEFAULT_FOOTPRINT_RADIUS_KM: f64 = 63.0;
 
 /// Mountain relief standard-deviation scale in meters used to normalize `ruggedness` to `0.0..=1.0`.
 pub const RUGGEDNESS_RELIEF_SCALE_M: f64 = 1_500.0;
@@ -73,7 +73,7 @@ impl BakeSummary {
     }
 }
 
-/// Bakes all `EARTH_NODE_COUNT` (8,000) canonical Fibonacci nodes from real GIS rasters.
+/// Bakes all `EARTH_NODE_COUNT` (32,000) canonical Fibonacci nodes from real GIS rasters.
 pub fn bake_earth_seed(
     elevation: &ElevationRaster,
     rgb: &RgbRaster,

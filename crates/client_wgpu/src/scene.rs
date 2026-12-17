@@ -47,7 +47,7 @@ pub struct SceneState {
 }
 
 impl SceneState {
-    /// Builds the Solar System ECS world, progressive LOD caches, and loads `earth_8000.soseed` if present.
+    /// Builds the Solar System ECS world, progressive LOD caches, and loads `earth_32000.soseed` if present.
     pub fn new() -> Self {
         let catalog = first_pass_solar_system();
         let earth_seed = load_earth_seed_if_present();
@@ -214,8 +214,8 @@ fn build_body_cache(node: &AstroNode, earth_seed: Option<&EarthSeed>) -> BodyCac
 
 fn load_earth_seed_if_present() -> Option<EarthSeed> {
     const CANDIDATE_PATHS: [&str; 2] = [
-        "assets/seeds/earth_8000.soseed",
-        "../../assets/seeds/earth_8000.soseed",
+        "assets/seeds/earth_32000.soseed",
+        "../../assets/seeds/earth_32000.soseed",
     ];
     for raw in CANDIDATE_PATHS {
         let path = Path::new(raw);

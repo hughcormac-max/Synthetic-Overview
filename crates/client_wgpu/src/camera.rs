@@ -5,8 +5,8 @@ use sim_core::AstroNodeId;
 
 use crate::picking::Ray64;
 
-/// Default minimum pixel spacing between progressive surface nodes.
-pub const DEFAULT_MIN_SPACING_PX: f32 = 6.0;
+/// Default minimum pixel spacing between progressive `2.0 px` surface nodes.
+pub const DEFAULT_MIN_SPACING_PX: f32 = 4.0;
 
 /// Maximum orbital camera distance in km (~80 AU, covering the full Solar System).
 pub const MAX_CAMERA_DISTANCE_KM: f64 = 1.2e10;

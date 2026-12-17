@@ -3,8 +3,8 @@ use std::f64::consts::{PI, TAU};
 
 use glam::DVec3;
 use sim_core::{
-    AstroNode, AstroNodeId, AstroPosition, BodyKind, KeplerianElements, SimClock, SimError,
-    build_simulation_world, evaluate_keplerian_state, sample_orbit_uniform_arclength,
+    AstroNode, AstroNodeId, AstroPosition, BodyKind, BodyTier, KeplerianElements, SimClock,
+    SimError, build_simulation_world, evaluate_keplerian_state, sample_orbit_uniform_arclength,
     solve_kepler_eccentric_anomaly, step_ephemeris,
 };
 
@@ -32,6 +32,7 @@ fn test_body(
         id: AstroNodeId(id),
         name,
         kind,
+        tier: BodyTier::SecondaryBody,
         parent_id: parent_id.map(AstroNodeId),
         radius_km: 1_000.0,
         mass_kg: 1.0e22,

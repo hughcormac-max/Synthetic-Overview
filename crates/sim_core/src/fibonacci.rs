@@ -2,17 +2,28 @@ use std::f64::consts::PI;
 
 use glam::DVec3;
 
+use crate::types::BodyTier;
+
 /// Reference Earth mean radius in km.
 pub const EARTH_RADIUS_KM: f64 = 6_371.0;
 
-/// Committed Earth surface node count baseline.
-pub const EARTH_NODE_COUNT: u32 = 8_000;
+/// Host star photosphere telemetry node count (`BodyTier::Star`).
+pub const STAR_NODE_COUNT: u32 = 36_000;
 
-/// Curve A sub-linear radius scaling exponent (`(R_Jupiter / R_Earth)^0.58 ~= 4.0`).
-pub const CURVE_A_ALPHA: f64 = 0.58;
+/// Committed Earth homeworld surface node count (`BodyTier::Homeworld`, `~126 km` spacing).
+pub const EARTH_NODE_COUNT: u32 = 32_000;
 
-/// Maximum Curve A node cap (`4x Earth = 32,000`).
-pub const MAX_SURFACE_NODES: u32 = 32_000;
+/// Primary expansion worlds, Venus, and gas/ice giants (`BodyTier::PrimaryWorld`).
+pub const PRIMARY_WORLD_NODE_COUNT: u32 = 12_000;
+
+/// Secondary moons and dwarf planets (`BodyTier::SecondaryBody`).
+pub const SECONDARY_BODY_NODE_COUNT: u32 = 2_500;
+
+/// Maximum node cap for small bodies (`BodyTier::SmallBody`).
+pub const SMALL_BODY_MAX_NODES: u32 = 50;
+
+/// Maximum surface node count across all tiers (`STAR_NODE_COUNT = 36,000`).
+pub const MAX_SURFACE_NODES: u32 = STAR_NODE_COUNT;
 
 /// Physical minimum surface node footprint area in km^2 (`~15 km x 15 km`).
 pub const MIN_NODE_AREA_KM2: f64 = 220.0;
@@ -20,21 +31,28 @@ pub const MIN_NODE_AREA_KM2: f64 = 220.0;
 /// Golden angle in radians: `pi * (3 - sqrt(5))`.
 pub const GOLDEN_ANGLE_RAD: f64 = 2.399_963_229_728_653_3;
 
-/// Computes the Curve A Fibonacci `SurfaceNode` count for a body of radius `radius_km`:
-/// `N_nodes = min(clamp(round(8000 * (R_km / 6371)^0.58), 1, 32000), max(1, round(4 * pi * R_km^2 / 220)))`.
-pub fn curve_a_node_count(radius_km: f64) -> u32 {
+/// Computes the `BodyTier::SmallBody` Fibonacci node count from physical surface area:
+/// `clamp(round(4 * pi * R_km^2 / 220), 1, 50)`.
+pub fn small_body_node_count(radius_km: f64) -> u32 {
     if !radius_km.is_finite() || radius_km <= 0.0 {
         return 1;
     }
 
-    let scaled = (f64::from(EARTH_NODE_COUNT) * (radius_km / EARTH_RADIUS_KM).powf(CURVE_A_ALPHA))
-        .round()
-        .clamp(1.0, f64::from(MAX_SURFACE_NODES));
-
     let area_km2 = 4.0 * PI * radius_km * radius_km;
-    let area_cap = (area_km2 / MIN_NODE_AREA_KM2).round().max(1.0);
+    (area_km2 / MIN_NODE_AREA_KM2)
+        .round()
+        .clamp(1.0, f64::from(SMALL_BODY_MAX_NODES)) as u32
+}
 
-    scaled.min(area_cap) as u32
+/// Resolves the canonical Fibonacci `SurfaceNode` count for a body's `BodyTier` and `radius_km`.
+pub fn tier_node_count(tier: BodyTier, radius_km: f64) -> u32 {
+    match tier {
+        BodyTier::Star => STAR_NODE_COUNT,
+        BodyTier::Homeworld => EARTH_NODE_COUNT,
+        BodyTier::PrimaryWorld => PRIMARY_WORLD_NODE_COUNT,
+        BodyTier::SecondaryBody => SECONDARY_BODY_NODE_COUNT,
+        BodyTier::SmallBody => small_body_node_count(radius_km),
+    }
 }
 
 /// Deterministic unit-sphere position (`+Z` North Pole) for `node_index` in `0..total_nodes`.
@@ -290,10 +308,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn curve_a_matches_canonical_reference_bodies() {
-        assert_eq!(curve_a_node_count(6_371.0), 8_000); // Earth
-        assert_eq!(curve_a_node_count(69_911.0), 32_000); // Jupiter ceiling
-        assert_eq!(curve_a_node_count(11.0), 7); // Phobos 220 km^2 floor
-        assert_eq!(curve_a_node_count(1_737.0), 3_765); // Luna
+    fn tier_node_counts_match_canonical_reference_bodies() {
+        assert_eq!(tier_node_count(BodyTier::Star, 696_340.0), 36_000);
+        assert_eq!(tier_node_count(BodyTier::Homeworld, 6_371.0), 32_000);
+        assert_eq!(tier_node_count(BodyTier::PrimaryWorld, 3_389.5), 12_000);
+        assert_eq!(tier_node_count(BodyTier::SecondaryBody, 252.1), 2_500);
+        assert_eq!(tier_node_count(BodyTier::SmallBody, 2.0), 1); // Comet 67P
+        assert_eq!(tier_node_count(BodyTier::SmallBody, 6.2), 2); // Deimos
+        assert_eq!(tier_node_count(BodyTier::SmallBody, 11.0), 7); // Phobos
+        assert_eq!(tier_node_count(BodyTier::SmallBody, 111.0), 50); // Psyche cap
     }
 }

@@ -24,11 +24,14 @@ pub use ephemeris::{
     solve_kepler_eccentric_anomaly,
 };
 pub use fibonacci::{
-    CURVE_A_ALPHA, EARTH_NODE_COUNT, EARTH_RADIUS_KM, GOLDEN_ANGLE_RAD, MAX_SURFACE_NODES,
-    MIN_NODE_AREA_KM2, compute_progressive_lod_order, curve_a_node_count, fibonacci_unit_pos,
-    generate_fibonacci_lattice, unit_pos_to_lat_lon_deg,
+    EARTH_NODE_COUNT, EARTH_RADIUS_KM, GOLDEN_ANGLE_RAD, MAX_SURFACE_NODES, MIN_NODE_AREA_KM2,
+    PRIMARY_WORLD_NODE_COUNT, SECONDARY_BODY_NODE_COUNT, SMALL_BODY_MAX_NODES, STAR_NODE_COUNT,
+    compute_progressive_lod_order, fibonacci_unit_pos, generate_fibonacci_lattice,
+    small_body_node_count, tier_node_count, unit_pos_to_lat_lon_deg,
 };
-pub use types::{AstroNodeId, BodyKind, SimError, SurfaceDomain, SurfaceNodeId, TelemetryLens};
+pub use types::{
+    AstroNodeId, BodyKind, BodyTier, SimError, SurfaceDomain, SurfaceNodeId, TelemetryLens,
+};
 pub use world::{
     AstroNode, AstroPosition, NodeEnvironment, NodeSpatial, build_simulation_world, step_ephemeris,
 };

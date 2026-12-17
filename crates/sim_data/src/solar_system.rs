@@ -46,8 +46,8 @@ mod tests {
     use std::f64::consts::{PI, TAU};
 
     use sim_core::{
-        BodyKind, EARTH_NODE_COUNT, J2000_TO_2030_SEC, MAX_SURFACE_NODES, curve_a_node_count,
-        evaluate_keplerian_state,
+        BodyKind, EARTH_NODE_COUNT, J2000_TO_2030_SEC, PRIMARY_WORLD_NODE_COUNT,
+        SECONDARY_BODY_NODE_COUNT, STAR_NODE_COUNT, evaluate_keplerian_state, tier_node_count,
     };
 
     use super::spec::MU_SUN_KM3_S2;
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn curve_a_node_counts_and_physical_constants_are_valid() {
+    fn tier_node_counts_and_physical_constants_are_valid() {
         let bodies = first_pass_solar_system();
         let map = by_id(&bodies);
 
@@ -149,17 +149,33 @@ mod tests {
             assert!(body.rotation_period_sec.is_finite() && body.rotation_period_sec != 0.0);
             assert_eq!(
                 body.node_count,
-                curve_a_node_count(body.radius_km),
-                "Curve A mismatch for {}",
+                tier_node_count(body.tier, body.radius_km),
+                "BodyTier mismatch for {}",
                 body.name
             );
         }
 
-        assert_eq!(map[&SUN_ID].node_count, MAX_SURFACE_NODES);
+        assert_eq!(map[&SUN_ID].node_count, STAR_NODE_COUNT);
         assert_eq!(map[&EARTH_ID].node_count, EARTH_NODE_COUNT);
-        assert_eq!(map[&LUNA_ID].node_count, 3_765);
+        for primary in [
+            MERCURY_ID,
+            VENUS_ID,
+            LUNA_ID,
+            MARS_ID,
+            JUPITER_ID,
+            EUROPA_ID,
+            GANYMEDE_ID,
+            SATURN_ID,
+            TITAN_ID,
+            URANUS_ID,
+            NEPTUNE_ID,
+        ] {
+            assert_eq!(map[&primary].node_count, PRIMARY_WORLD_NODE_COUNT);
+        }
+        for secondary in [IO_ID, CALLISTO_ID, ENCELADUS_ID, TITANIA_ID, TRITON_ID] {
+            assert_eq!(map[&secondary].node_count, SECONDARY_BODY_NODE_COUNT);
+        }
         assert_eq!(map[&PHOBOS_ID].node_count, 7);
-        assert_eq!(map[&JUPITER_ID].node_count, MAX_SURFACE_NODES);
     }
 
     #[test]

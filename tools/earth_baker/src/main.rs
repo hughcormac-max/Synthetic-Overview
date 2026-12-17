@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Offline GIS raster baker producing `assets/seeds/earth_8000.soseed` from
+//! Offline GIS raster baker producing `assets/seeds/earth_32000.soseed` from
 //! NOAA ETOPO 2022 (elevation/bathymetry/ruggedness) and NASA Blue Marble Next Generation (RGB).
 
 mod error;
@@ -22,11 +22,11 @@ use crate::sampler::{
     BakeSummary, FootprintConfig, bake_earth_seed, generate_synthetic_preview,
 };
 
-/// CLI options for baking Earth's deterministic 8,000-node geographic seed.
+/// CLI options for baking Earth's deterministic 32,000-node geographic seed.
 #[derive(Debug, Parser)]
 #[command(
     name = "earth_baker",
-    about = "Bake NOAA ETOPO 2022 + NASA Blue Marble into earth_8000.soseed"
+    about = "Bake NOAA ETOPO 2022 + NASA Blue Marble into earth_32000.soseed"
 )]
 pub(crate) struct Args {
     /// Path to NOAA ETOPO 2022 equirectangular `GeoTIFF` raster.
@@ -38,7 +38,7 @@ pub(crate) struct Args {
     pub blue_marble: Option<PathBuf>,
 
     /// Output path for the compact binary `EarthSeed` file.
-    #[arg(long, default_value = "assets/seeds/earth_8000.soseed")]
+    #[arg(long, default_value = "assets/seeds/earth_32000.soseed")]
     pub output: PathBuf,
 
     /// Generate a deterministic synthetic preview seed without external GIS rasters.

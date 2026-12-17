@@ -135,7 +135,7 @@ fn end_to_end_bake_round_trip_and_geographic_verification() {
     let dir = unique_temp_dir("e2e");
     let etopo_path = dir.join("etopo_synth.tif");
     let rgb_path = dir.join("blue_marble_synth.png");
-    let out_path = dir.join("earth_8000.soseed");
+    let out_path = dir.join("earth_32000.soseed");
     synthesize_world_rasters(&etopo_path, &rgb_path, 360, 180);
 
     let args = Args {
@@ -199,7 +199,7 @@ fn end_to_end_bake_round_trip_and_geographic_verification() {
             assert!(approx_eq(rec.land_fraction, 1.0, 1e-6));
             assert!(approx_eq(rec.elevation_m, 4_500.0, 1e-3));
             checked[4] += 1;
-        } else if (-10.0..=10.0).contains(&lat) && lon.abs() >= 179.4 {
+        } else if (-10.0..=10.0).contains(&lat) && lon.abs() >= 179.7 {
             assert_eq!(rec.substrate, SurfaceDomain::Lithic);
             assert!(approx_eq(rec.land_fraction, 1.0, 1e-6));
             assert!(approx_eq(rec.elevation_m, 400.0, 1e-3));

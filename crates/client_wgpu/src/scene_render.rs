@@ -15,6 +15,9 @@ use crate::scene::{BodyCache, BodySnapshot, SceneState};
 /// Uniform bone-white telemetry neutral RGB (`TelemetryLens::BoneWhite`).
 pub const BONE_WHITE_RGB: [f32; 3] = [0.92, 0.90, 0.85];
 
+/// Canonical screen-space diameter in pixels for planetary/stellar `SurfaceNode` dots.
+pub const SURFACE_NODE_DOT_SIZE_PX: f32 = 2.0;
+
 /// Builds per-frame GPU draw lists for Passes 1, 2, and 3 from the live `SceneState`.
 pub fn build_draw_lists(
     scene: &SceneState,
@@ -206,11 +209,7 @@ fn append_body_surface_nodes(
     let radius_km = body.node.radius_km;
     let center_km = snap.heliocentric_km;
     let orient = snap.orientation;
-    let size_px = if body.node.kind == BodyKind::Star {
-        2.6
-    } else {
-        2.8
-    };
+    let size_px = SURFACE_NODE_DOT_SIZE_PX;
 
     out.reserve(count);
     for rank in 0..count {

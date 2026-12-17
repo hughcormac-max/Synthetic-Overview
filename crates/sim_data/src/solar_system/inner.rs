@@ -1,4 +1,4 @@
-use sim_core::BodyKind;
+use sim_core::{BodyKind, BodyTier};
 
 use super::spec::{AU_KM, BodySpec, MU_EARTH_KM3_S2, MU_MARS_KM3_S2, MU_SUN_KM3_S2, OrbitDeg};
 use super::{EARTH_ID, LUNA_ID, MARS_ID, MERCURY_ID, PHOBOS_ID, SUN_ID, VENUS_ID};
@@ -11,6 +11,7 @@ pub(super) const INNER_SYSTEM: [BodySpec; 7] = [
         id: SUN_ID,
         name: "Sun",
         kind: BodyKind::Star,
+        tier: BodyTier::Star,
         parent_id: None,
         radius_km: 696_340.0,
         mass_kg: 1.988_47e30,
@@ -23,6 +24,7 @@ pub(super) const INNER_SYSTEM: [BodySpec; 7] = [
         id: MERCURY_ID,
         name: "Mercury",
         kind: BodyKind::Planet,
+        tier: BodyTier::PrimaryWorld,
         parent_id: Some(SUN_ID),
         radius_km: 2_439.7,
         mass_kg: 3.301_1e23,
@@ -43,6 +45,7 @@ pub(super) const INNER_SYSTEM: [BodySpec; 7] = [
         id: VENUS_ID,
         name: "Venus",
         kind: BodyKind::Planet,
+        tier: BodyTier::PrimaryWorld,
         parent_id: Some(SUN_ID),
         radius_km: 6_051.8,
         mass_kg: 4.867_5e24,
@@ -63,6 +66,7 @@ pub(super) const INNER_SYSTEM: [BodySpec; 7] = [
         id: EARTH_ID,
         name: "Earth",
         kind: BodyKind::Planet,
+        tier: BodyTier::Homeworld,
         parent_id: Some(SUN_ID),
         radius_km: 6_371.0,
         mass_kg: 5.972_2e24,
@@ -83,6 +87,7 @@ pub(super) const INNER_SYSTEM: [BodySpec; 7] = [
         id: LUNA_ID,
         name: "Luna",
         kind: BodyKind::Moon,
+        tier: BodyTier::PrimaryWorld,
         parent_id: Some(EARTH_ID),
         radius_km: 1_737.4,
         mass_kg: 7.342e22,
@@ -103,6 +108,7 @@ pub(super) const INNER_SYSTEM: [BodySpec; 7] = [
         id: MARS_ID,
         name: "Mars",
         kind: BodyKind::Planet,
+        tier: BodyTier::PrimaryWorld,
         parent_id: Some(SUN_ID),
         radius_km: 3_389.5,
         mass_kg: 6.417_1e23,
@@ -123,6 +129,7 @@ pub(super) const INNER_SYSTEM: [BodySpec; 7] = [
         id: PHOBOS_ID,
         name: "Phobos",
         kind: BodyKind::Moon,
+        tier: BodyTier::SmallBody,
         parent_id: Some(MARS_ID),
         radius_km: 11.267,
         mass_kg: 1.065_9e16,

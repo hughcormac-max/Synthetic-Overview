@@ -128,7 +128,7 @@ fn rejects_invalid_domain_discriminant_with_valid_checksum() {
 }
 
 #[test]
-fn full_8000_node_round_trip_memory_and_disk() {
+fn full_earth_node_round_trip_memory_and_disk() {
     let domains = [
         SurfaceDomain::Lithic,
         SurfaceDomain::Hydrospheric,
@@ -154,13 +154,16 @@ fn full_8000_node_round_trip_memory_and_disk() {
         records,
     };
 
-    let encoded = seed.to_bytes().expect("serialize 8000 nodes");
-    assert_eq!(encoded.len(), 160_024);
-    let decoded = EarthSeed::from_bytes(&encoded).expect("deserialize 8000 nodes");
+    let expected_bytes =
+        EARTH_SEED_HEADER_BYTES + (EARTH_NODE_COUNT as usize) * EARTH_SEED_RECORD_BYTES;
+    let encoded = seed.to_bytes().expect("serialize canonical Earth nodes");
+    assert_eq!(encoded.len(), expected_bytes);
+    let decoded = EarthSeed::from_bytes(&encoded).expect("deserialize canonical Earth nodes");
     assert_eq!(decoded, seed);
 
     let temp_path = std::env::temp_dir().join(format!(
-        "sim_data_earth_seed_8000_{}.soseed",
+        "sim_data_earth_seed_{}_{}.soseed",
+        EARTH_NODE_COUNT,
         std::process::id()
     ));
     seed.write_to_path(&temp_path).expect("write seed file");
