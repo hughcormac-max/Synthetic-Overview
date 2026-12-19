@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use bevy_ecs::prelude::Resource;
 
+use crate::neumaier::NeumaierSum;
 use crate::resources::CommodityId;
 use crate::types::{AssetPresetId, AstroNodeId};
 use crate::utility::{UtilityPresetSpec, UtilitySolverConfig};
@@ -168,6 +169,7 @@ pub(crate) struct UtilitySolverScratch {
     pub fuel_map: FuelMap,
     pub fuel_pool_overflow: HashMap<(AstroNodeId, usize, CommodityId), f64>,
     pub fuel_burned_overflow: HashMap<(AstroNodeId, usize, CommodityId), f64>,
+    pub fuel_burned_acc: [NeumaierSum; 4],
     pub dsu: SparseDsu,
     pub active_power_bits: Vec<u64>,
     pub node_grid_local: Vec<u32>,
@@ -204,6 +206,7 @@ impl UtilitySolverScratch {
         self.fuel_map.rebuild(&config.fuel_specs);
         self.fuel_pool_overflow.clear();
         self.fuel_burned_overflow.clear();
+        self.fuel_burned_acc = [NeumaierSum::new(); 4];
         self.rebuild_preset_table(config);
     }
 

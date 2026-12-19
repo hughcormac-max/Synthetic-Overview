@@ -4,6 +4,7 @@
 use bevy_ecs::prelude::World;
 
 use crate::assets::{AssetOutput, ClassAArchetype};
+use crate::neumaier::NeumaierCommodityGrid;
 use crate::resources::{COMMODITY_TIER_COUNT, CommodityId, CommodityTier, ResourceCategory};
 use crate::types::{AstroNodeId, SimError, SurfaceNodeId};
 use crate::world::{NodeDeposits, NodeEconomy};
@@ -69,6 +70,10 @@ pub(super) fn run_production_pass(
         let (bid, nidx) = scratch.active_nodes[i];
         process_single_node(world, bid, nidx, config, scratch, summary)?;
     }
+    summary.total_consumed_kt =
+        scratch.consumed_acc.finalize(&mut summary.consumed_by_commodity_kt);
+    summary.total_produced_kt =
+        scratch.produced_acc.finalize(&mut summary.produced_by_commodity_kt);
     Ok(())
 }
 
@@ -133,7 +138,13 @@ fn process_single_node(
         buf.node_produced[FUEL_T1_IDX] += add;
     }
 
-    commit_node_stock_and_deposits(world, nw.entity, &buf, summary)?;
+    commit_node_stock_and_deposits(
+        world,
+        nw.entity,
+        &buf,
+        &mut scratch.consumed_acc,
+        &mut scratch.produced_acc,
+    )?;
 
     let (ls_f, cons_f) =
         finalize_fulfillment(&nw, &ft, buf.avail_stock[FOOD_T1_IDX], buf.avail_stock[WATER_T1_IDX]);
@@ -272,7 +283,8 @@ fn commit_node_stock_and_deposits(
     world: &mut World,
     entity: bevy_ecs::prelude::Entity,
     buf: &NodeLocalBuffers,
-    summary: &mut EconomyStepSummary,
+    consumed_acc: &mut NeumaierCommodityGrid,
+    produced_acc: &mut NeumaierCommodityGrid,
 ) -> Result<(), SimError> {
     if let Some(mut econ) = world.get_mut::<NodeEconomy>(entity) {
         for cat in 0..13 {
@@ -283,10 +295,12 @@ fn commit_node_stock_and_deposits(
                 if cons > 0.0 || prod > 0.0 {
                     let cell = &mut econ.stockpiles.cells[cat][tier];
                     cell.current_kt = (cell.current_kt - cons) + prod;
-                    summary.consumed_by_commodity_kt[cat][tier] += cons;
-                    summary.produced_by_commodity_kt[cat][tier] += prod;
-                    summary.total_consumed_kt += cons;
-                    summary.total_produced_kt += prod;
+                    if cons > 0.0 {
+                        consumed_acc.add(cat, tier, cons);
+                    }
+                    if prod > 0.0 {
+                        produced_acc.add(cat, tier, prod);
+                    }
                 }
             }
         }

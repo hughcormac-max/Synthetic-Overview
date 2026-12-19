@@ -7,6 +7,7 @@ use bevy_ecs::prelude::{Entity, Resource};
 use smallvec::SmallVec;
 
 use crate::assets::{AssetOutput, ClassAArchetype, DurableCapKind};
+use crate::neumaier::NeumaierCommodityGrid;
 use crate::resources::{COMMODITY_TIER_COUNT, CommodityId, CommodityTier, ResourceCategory};
 use crate::types::{
     AssetPresetId, AssetStackId, AstroNodeId, OrganisationId, SurfaceNodeId, TrialStage,
@@ -191,6 +192,8 @@ pub(super) struct EconomySolverScratch {
     pub price_ratios: Vec<f64>,
     pub grid_p0_buf: Vec<f32>,
     pub infra_accum: HashMap<AstroNodeId, Vec<NodeInfraAccum>>,
+    pub consumed_acc: NeumaierCommodityGrid,
+    pub produced_acc: NeumaierCommodityGrid,
 }
 
 impl EconomySolverScratch {
@@ -204,6 +207,8 @@ impl EconomySolverScratch {
         self.spawned_stacks.clear();
         self.price_ratios.clear();
         self.grid_p0_buf.clear();
+        self.consumed_acc.reset();
+        self.produced_acc.reset();
 
         for nodes in self.body_nodes.values_mut() {
             for nw in nodes.iter_mut() {

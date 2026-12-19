@@ -22,7 +22,6 @@ pub(super) fn run_pass1_arrivals(
     config: &LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
-    summary: &mut LogisticsStepSummary,
 ) {
     let order_len = scratch.corridor_order.len();
     for oi in 0..order_len {
@@ -44,7 +43,7 @@ pub(super) fn run_pass1_arrivals(
                 continue;
             }
             deliver_arriving_batch(
-                day, dest_slot, batch, loss_frac, retain_frac, config, scratch, summary,
+                day, dest_slot, batch, loss_frac, retain_frac, config, scratch,
             );
         }
         for item in scratch.deferred_batches.drain(..) {
@@ -62,7 +61,6 @@ fn deliver_arriving_batch(
     retain_frac: f64,
     config: &LogisticsSolverConfig,
     scratch: &mut LogisticsSolverScratch,
-    summary: &mut LogisticsStepSummary,
 ) {
     let raw_mass = batch.mass_kt.max(0.0);
     if raw_mass == 0.0 {
@@ -81,9 +79,10 @@ fn deliver_arriving_batch(
         if cell.incoming_in_transit_kt < MASS_EPS {
             cell.incoming_in_transit_kt = 0.0;
         }
-        summary.arrived_kt += accepted;
-        summary.pipeline_loss_by_commodity_kt[ci][ti] += loss;
-        summary.total_pipeline_loss_kt += loss;
+        scratch.summary_acc.arrived_kt.add(accepted);
+        if loss > 0.0 {
+            scratch.summary_acc.pipeline_loss.add(ci, ti, loss);
+        }
         scratch.nodes[dest_slot].mark_dirty(ci, ti);
         refresh_cell_potentials(
             &mut scratch.nodes[dest_slot].stockpiles.cells[ci][ti],
@@ -100,9 +99,10 @@ fn deliver_arriving_batch(
         if cell.incoming_in_transit_kt < MASS_EPS {
             cell.incoming_in_transit_kt = 0.0;
         }
-        summary.arrived_kt += accepted;
-        summary.pipeline_loss_by_commodity_kt[ci][ti] += loss;
-        summary.total_pipeline_loss_kt += loss;
+        scratch.summary_acc.arrived_kt.add(accepted);
+        if loss > 0.0 {
+            scratch.summary_acc.pipeline_loss.add(ci, ti, loss);
+        }
         scratch.nodes[dest_slot].mark_dirty(ci, ti);
         refresh_cell_potentials(
             &mut scratch.nodes[dest_slot].stockpiles.cells[ci][ti],

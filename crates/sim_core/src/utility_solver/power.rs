@@ -1,6 +1,7 @@
 //! Pass 1: Deterministic conserved regional power grid demand evaluation,
 //! renewable output, surplus/deficit dispatch, and conservation verification.
 
+use crate::neumaier::NeumaierSum;
 use crate::types::{AstroNodeId, SimError};
 use crate::utility::{ConnectedPowerGridTelemetry, PowerCorridorEdge, UtilitySolverConfig};
 use crate::utility_solver::power_dispatch::{
@@ -21,6 +22,7 @@ pub(super) fn solve_power_pass(
     grids_out: &mut Vec<ConnectedPowerGridTelemetry>,
 ) -> Result<PowerPassOutcome, SimError> {
     grids_out.clear();
+    scratch.fuel_burned_acc = [NeumaierSum::new(); 4];
     let diurnal = PrecomputedDiurnal::from_spec(config.diurnal_urban_curve);
     let idle = config.compute_idle_power_fraction.clamp(0.0, 1.0);
     let mut outcome = PowerPassOutcome {
@@ -45,6 +47,9 @@ pub(super) fn solve_power_pass(
             )?;
             grids_out.push(telem);
         }
+    }
+    for slot in 0..4 {
+        outcome.fuel_burned_kt[slot] = scratch.fuel_burned_acc[slot].total();
     }
     Ok(outcome)
 }
@@ -76,7 +81,7 @@ fn solve_single_grid(
             resolve_surplus_grid(d_total, loss_rate, ren_gen_gw, scratch)
         } else {
             resolve_deficit_grid(
-                body_id, has_o2, &tier_demand, d_total, loss_rate, ren_gen_gw, scratch, outcome,
+                body_id, has_o2, &tier_demand, d_total, loss_rate, ren_gen_gw, scratch,
             )
         };
 
@@ -165,7 +170,6 @@ fn resolve_surplus_grid(
     (ren_gen_gw, 0.0, d_total, charge_gw, line_loss_gw, curtailed_gw, [1.0; 4])
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_deficit_grid(
     body_id: AstroNodeId,
     has_o2: bool,
@@ -174,7 +178,6 @@ fn resolve_deficit_grid(
     loss_rate: f64,
     ren_gen_gw: f64,
     scratch: &mut UtilitySolverScratch,
-    outcome: &mut PowerPassOutcome,
 ) -> (f64, f64, f64, f64, f64, f64, [f64; 4]) {
     let req_busbar = d_total / (1.0 - loss_rate);
     let mut gen_gw = ren_gen_gw;
@@ -187,9 +190,7 @@ fn resolve_deficit_grid(
         if scratch.grid_dispatch_stacks[tier_idx].is_empty() {
             continue;
         }
-        let disp = dispatch_source_tier(
-            body_id, has_o2, source, tier_idx, deficit, scratch, outcome,
-        );
+        let disp = dispatch_source_tier(body_id, has_o2, source, tier_idx, deficit, scratch);
         gen_gw += disp;
         deficit = (deficit - disp).max(0.0);
     }

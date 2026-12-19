@@ -13,7 +13,7 @@ mod types;
 
 use bevy_ecs::prelude::World;
 
-use crate::logistics::SurfaceLogisticsGraph;
+use crate::logistics::{SurfaceLogisticsGraph, TransportMode};
 use crate::logistics_solver::flow::{
     ensure_initialized_potentials, run_pass1_arrivals, run_pass2_desired_flows,
 };
@@ -21,6 +21,7 @@ use crate::logistics_solver::flow_pass3::run_pass3_normalize_and_commit;
 use crate::logistics_solver::scratch::{
     LogisticsSolverScratch, extract_active_world, writeback_world,
 };
+use crate::neumaier::{NeumaierCommodityGrid, NeumaierSum};
 use crate::types::SimError;
 
 pub use astar::{route_corridor_astar, route_corridor_astar_on_graph};
@@ -93,25 +94,91 @@ fn run_daily_step(
 
     scratch.begin_step();
     extract_active_world(world, graph, scratch);
-    run_pass1_arrivals(day, config, graph, scratch, &mut summary);
+    run_pass1_arrivals(day, config, graph, scratch);
     ensure_initialized_potentials(config, scratch);
     run_pass2_desired_flows(config, graph, scratch, &mut summary);
-    run_pass3_normalize_and_commit(day, config, graph, scratch, &mut summary);
+    run_pass3_normalize_and_commit(day, config, graph, scratch);
+    scratch.summary_acc.finalize(&mut summary);
     writeback_world(world, config, scratch);
 
-    summary.in_transit_kt = graph
-        .corridors
-        .iter()
-        .flat_map(|c| c.in_transit.iter())
-        .map(|(_, b)| b.mass_kt)
-        .sum();
-    summary.stalled_kt = graph
-        .stalled_cargo
-        .values()
-        .flat_map(|e| e.batches.iter())
-        .map(|b| b.mass_kt)
-        .sum();
+    summary.in_transit_kt = sum_in_transit_kt(graph);
+    summary.stalled_kt = sum_stalled_kt(graph);
 
     config.current_day = config.current_day.saturating_add(1);
     Ok(summary)
+}
+
+/// Private Neumaier-compensated per-step mass/fuel summary accumulators for `step_daily_logistics`.
+#[derive(Default)]
+pub(super) struct LogisticsSummaryAccum {
+    pub fuel_burned: NeumaierCommodityGrid,
+    pub pipeline_loss: NeumaierCommodityGrid,
+    pub arrived_kt: NeumaierSum,
+    pub mode_kt: [NeumaierSum; 5],
+}
+
+impl LogisticsSummaryAccum {
+    pub fn reset(&mut self) {
+        self.fuel_burned.reset();
+        self.pipeline_loss.reset();
+        self.arrived_kt.reset();
+        self.mode_kt = [NeumaierSum::new(); 5];
+    }
+
+    #[inline]
+    pub fn add_dispatch(&mut self, mode: TransportMode, mass_kt: f64) {
+        let idx = match mode {
+            TransportMode::LocalFeeder => 0,
+            TransportMode::Rail => 1,
+            TransportMode::Pipeline => 2,
+            TransportMode::Maritime => 3,
+            TransportMode::AirCargo => 4,
+        };
+        self.mode_kt[idx].add(mass_kt);
+    }
+
+    pub fn finalize(&self, summary: &mut LogisticsStepSummary) {
+        summary.total_fuel_burned_kt =
+            self.fuel_burned.finalize(&mut summary.fuel_burned_by_commodity_kt);
+        summary.total_pipeline_loss_kt =
+            self.pipeline_loss.finalize(&mut summary.pipeline_loss_by_commodity_kt);
+        summary.arrived_kt = self.arrived_kt.total();
+        let modes = [
+            self.mode_kt[0].total(),
+            self.mode_kt[1].total(),
+            self.mode_kt[2].total(),
+            self.mode_kt[3].total(),
+            self.mode_kt[4].total(),
+        ];
+        summary.local_feeder_kt = modes[0];
+        summary.rail_kt = modes[1];
+        summary.pipeline_kt = modes[2];
+        summary.maritime_kt = modes[3];
+        summary.air_cargo_kt = modes[4];
+        let mut dispatched = NeumaierSum::new();
+        for m in modes {
+            dispatched.add(m);
+        }
+        summary.dispatched_kt = dispatched.total();
+    }
+}
+
+fn sum_in_transit_kt(graph: &SurfaceLogisticsGraph) -> f64 {
+    let mut acc = NeumaierSum::new();
+    for corridor in &graph.corridors {
+        for (_, batch) in &corridor.in_transit {
+            acc.add(batch.mass_kt);
+        }
+    }
+    acc.total()
+}
+
+fn sum_stalled_kt(graph: &SurfaceLogisticsGraph) -> f64 {
+    let mut acc = NeumaierSum::new();
+    for entry in graph.stalled_cargo.values() {
+        for batch in &entry.batches {
+            acc.add(batch.mass_kt);
+        }
+    }
+    acc.total()
 }
