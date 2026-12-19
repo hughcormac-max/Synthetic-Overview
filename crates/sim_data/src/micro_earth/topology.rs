@@ -2,12 +2,11 @@
 
 use glam::DVec3;
 use sim_core::{
-    AdminStatus, AstroNodeId, ChokepointKind, ChokepointStatus, EARTH_RADIUS_KM, SurfaceDomain,
-    generate_fibonacci_lattice, unit_pos_to_lat_lon_deg,
+    AdminStatus, AstroNodeId, ChokepointKind, ChokepointStatus, SurfaceDomain,
+    build_spherical_voronoi_neighbors, generate_fibonacci_lattice, unit_pos_to_lat_lon_deg,
 };
 
 use crate::balance::ChokepointSpec;
-use crate::chokepoints::geodesic_distance_km;
 use crate::earth_seed::{EarthNodeRecord, EarthSeed};
 use crate::world_seed::{
     CountryProvenance, CountrySeedProfile, CountrySeedTable, DataProvenance, EarthWorldNodeRecord,
@@ -23,37 +22,9 @@ pub const MICRO_EARTH_BODY_ID: AstroNodeId = AstroNodeId(3);
 /// Exact target total human population across all 3 sovereign polities (`100M`).
 pub const MICRO_EARTH_TOTAL_POP: u64 = 100_000_000;
 
-/// Builds deterministic Voronoi-like neighbor adjacency (~6 closest nodes) for Micro-Earth.
+/// Builds exact spherical Voronoi/Delaunay neighbor adjacency for Micro-Earth.
 pub fn build_neighbors(lattice: &[DVec3]) -> Vec<Vec<u32>> {
-    let n = lattice.len();
-    let mut adj = vec![Vec::new(); n];
-    let mut dists: Vec<(f64, u32)> = Vec::with_capacity(n);
-
-    for i in 0..n {
-        dists.clear();
-        for j in 0..n {
-            if i == j {
-                continue;
-            }
-            dists.push((
-                geodesic_distance_km(lattice[i], lattice[j], EARTH_RADIUS_KM),
-                j as u32,
-            ));
-        }
-        dists.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        for &(_, nbr) in dists.iter().take(6) {
-            if !adj[i].contains(&nbr) {
-                adj[i].push(nbr);
-            }
-            if !adj[nbr as usize].contains(&(i as u32)) {
-                adj[nbr as usize].push(i as u32);
-            }
-        }
-    }
-    for row in &mut adj {
-        row.sort_unstable();
-    }
-    adj
+    build_spherical_voronoi_neighbors(lattice)
 }
 
 /// Returns the 2 synthetic chokepoint specs (`micro_suez` reroutable canal + `micro_hormuz` strait).

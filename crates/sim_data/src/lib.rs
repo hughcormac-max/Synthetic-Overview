@@ -5,6 +5,9 @@
 
 pub mod balance;
 pub mod chokepoints;
+pub mod earth_hydrate;
+mod earth_hydrate_assets;
+mod earth_hydrate_orgs;
 pub mod earth_seed;
 pub mod micro_earth;
 pub mod solar_system;
@@ -12,6 +15,10 @@ pub mod world_seed;
 
 pub use balance::{BalanceCatalog, ChokepointSpec};
 pub use chokepoints::{geodesic_distance_km, lat_lon_deg_to_unit_pos, resolve_chokepoints};
+pub use earth_hydrate::{
+    Earth32kSeedBundle, build_utility_solver_config, hydrate_earth_32k_world,
+    load_earth_32k_bundle,
+};
 pub use earth_seed::{
     DataError, EARTH_SEED_HEADER_BYTES, EARTH_SEED_MAGIC, EARTH_SEED_RECORD_BYTES,
     EARTH_SEED_VERSION, EarthNodeRecord, EarthSeed,

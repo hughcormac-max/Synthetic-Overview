@@ -3,20 +3,23 @@
 
 use std::collections::VecDeque;
 
-use bevy_ecs::prelude::World;
+use bevy_ecs::prelude::{Entity, World};
 use sim_core::{
     ActorId, ActorLedger, Agent, AgentCoords, AgentId, AssetPresetId, AssetStack, AssetStackId,
     AssetStackKey, ClassAArchetype, ClassCFleetKind, CommsLayer, CorridorId, FleetPoolId,
     GovernanceSeat, GovernanceStructure, IdeologyVector, Organisation, OrganisationId,
     OrganisationKind, PriorityWeights, ScalarFleetPool, SeatDomain, SelectorSource,
     SurfaceLogisticsGraph, SurfaceNodeId, Temperament, TransportCorridor, TransportMode,
-    TrialStage,
 };
 use smallvec::{SmallVec, smallvec};
 
 use crate::balance::BalanceCatalog;
 use crate::earth_seed::DataError;
 use crate::micro_earth::MicroEarthFixture;
+use crate::micro_earth::hydrate_utilities::{
+    is_isolated_island, push_asset_id, spawn_continental_and_island_grids,
+};
+pub(super) use crate::micro_earth::hydrate_utilities::insert_utility_networks;
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
 use crate::world_seed::RegimeArchetype;
 
@@ -179,13 +182,24 @@ fn default_governance(regime: RegimeArchetype) -> GovernanceStructure {
 
 pub(super) fn spawn_asset_stacks(
     world: &mut World,
+    fixture: &MicroEarthFixture,
     catalog: &BalanceCatalog,
+    node_entities: &[Entity],
     land_indices: &[Vec<u32>; 3],
 ) {
     let mut stack_id = 0u32;
+    let mainland_nodes: [Vec<u32>; 3] = std::array::from_fn(|c| {
+        let filtered: Vec<u32> = land_indices[c]
+            .iter()
+            .copied()
+            .filter(|&n| !is_isolated_island(fixture, n))
+            .collect();
+        if filtered.is_empty() { land_indices[c].clone() } else { filtered }
+    });
+
     for (idx, archetype) in ClassAArchetype::ALL.into_iter().enumerate() {
         let country_idx = idx % 3;
-        let node_index = land_indices[country_idx][idx % land_indices[country_idx].len()];
+        let node_index = mainland_nodes[country_idx][idx % mainland_nodes[country_idx].len()];
         let preset_id = catalog
             .presets
             .iter()
@@ -209,8 +223,10 @@ pub(super) fn spawn_asset_stacks(
                 | ClassAArchetype::CivicAdmin
         );
 
+        let id = AssetStackId(stack_id);
+        stack_id += 1;
         world.spawn(AssetStack {
-            id: AssetStackId(stack_id),
+            id,
             key: AssetStackKey {
                 node_id: SurfaceNodeId { body_id: MICRO_EARTH_BODY_ID, node_index },
                 archetype,
@@ -230,34 +246,17 @@ pub(super) fn spawn_asset_stacks(
             has_civil_kyc_registry: archetype == ClassAArchetype::CivicAdmin,
             has_kyc_banking: archetype == ClassAArchetype::FinancialHub,
         });
-        stack_id += 1;
+        push_asset_id(world, node_entities[node_index as usize], id);
     }
 
-    if catalog.stage == TrialStage::Trial1b
-        && let Some(nuclear) = catalog.preset_by_key("power_nuclear_fission")
-    {
-        world.spawn(AssetStack {
-            id: AssetStackId(stack_id),
-            key: AssetStackKey {
-                node_id: SurfaceNodeId { body_id: MICRO_EARTH_BODY_ID, node_index: land_indices[0][0] },
-                archetype: ClassAArchetype::PowerPlant,
-                preset_id: nuclear.id,
-                owner_org_id: OrganisationId(0),
-                comms_layer: CommsLayer::AirGapped(2),
-            },
-            count: 1,
-            avg_condition_health: 1.0,
-            utilization: 0.90,
-            power_fulfillment: 1.0,
-            compute_fulfillment: 1.0,
-            stored_energy_gwh: 0.0,
-            equipment_stock: 0.0,
-            equity_shares: smallvec![(ActorId::Organisation(OrganisationId(0)), 1.0)],
-            is_network_gateway: false,
-            has_civil_kyc_registry: false,
-            has_kyc_banking: false,
-        });
-    }
+    spawn_continental_and_island_grids(
+        world,
+        fixture,
+        catalog,
+        node_entities,
+        land_indices,
+        &mut stack_id,
+    );
 }
 
 pub(super) fn spawn_fleet_pools(world: &mut World) {

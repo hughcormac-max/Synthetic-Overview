@@ -3,7 +3,8 @@
 use glam::DVec3;
 use sim_core::{
     AstroNodeId, ChokepointId, ChokepointInstance, EARTH_RADIUS_KM, OrganisationId, SurfaceDomain,
-    SurfaceNodeId, generate_fibonacci_lattice,
+    SurfaceNodeId, build_spherical_voronoi_neighbors, generate_fibonacci_lattice,
+    great_circle_distance_km,
 };
 use smallvec::SmallVec;
 
@@ -20,8 +21,7 @@ pub fn lat_lon_deg_to_unit_pos(lat_deg: f64, lon_deg: f64) -> DVec3 {
 
 /// Great-circle surface distance in km between two unit vectors on a sphere of radius `radius_km`.
 pub fn geodesic_distance_km(a: DVec3, b: DVec3, radius_km: f64) -> f64 {
-    let dot = a.normalize_or_zero().dot(b.normalize_or_zero()).clamp(-1.0, 1.0);
-    dot.acos() * radius_km
+    great_circle_distance_km(a, b, radius_km)
 }
 
 /// Resolves all `ChokepointSpec` entries deterministically onto `Hydrospheric` nodes of `seed`.
@@ -53,10 +53,7 @@ pub fn resolve_chokepoints(
         ));
     }
 
-    let mean_spacing_km = (4.0 * std::f64::consts::PI * EARTH_RADIUS_KM * EARTH_RADIUS_KM
-        / f64::from(seed.node_count.max(1)))
-    .sqrt();
-    let natural_edges = collect_natural_ocean_edges(&lattice, seed, neighbors, mean_spacing_km);
+    let natural_edges = collect_natural_ocean_edges(&lattice, seed, neighbors);
 
     let mut instances = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -154,47 +151,22 @@ fn collect_natural_ocean_edges(
     lattice: &[DVec3],
     seed: &EarthSeed,
     neighbors: Option<&[Vec<u32>]>,
-    mean_spacing_km: f64,
 ) -> Vec<(u32, u32)> {
-    let mut edges = Vec::new();
-    if let Some(adj) = neighbors {
-        for (u, nbrs) in adj.iter().enumerate() {
-            if seed.records[u].substrate != SurfaceDomain::Hydrospheric {
-                continue;
-            }
-            for &v in nbrs {
-                if seed.records[v as usize].substrate == SurfaceDomain::Hydrospheric {
-                    edges.push(ordered_pair(u as u32, v));
-                }
-            }
-        }
+    let owned_voronoi: Vec<Vec<u32>>;
+    let adj = if let Some(provided) = neighbors {
+        provided
     } else {
-        // Latitude-sorted bucket scan for fast O(N) ocean adjacency estimation when neighbors are absent.
-        let max_edge_km = mean_spacing_km * 1.45;
-        let max_dlat = (max_edge_km / EARTH_RADIUS_KM).to_degrees();
-        let mut by_lat: Vec<(f64, u32)> = seed
-            .records
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.substrate == SurfaceDomain::Hydrospheric)
-            .map(|(i, _)| {
-                let lat = lattice[i].z.clamp(-1.0, 1.0).asin().to_degrees();
-                (lat, i as u32)
-            })
-            .collect();
-        by_lat.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-        for i in 0..by_lat.len() {
-            let (lat_i, u) = by_lat[i];
-            for &(lat_j, v) in &by_lat[i + 1..] {
-                if lat_j - lat_i > max_dlat {
-                    break;
-                }
-                if geodesic_distance_km(lattice[u as usize], lattice[v as usize], EARTH_RADIUS_KM)
-                    <= max_edge_km
-                {
-                    edges.push(ordered_pair(u, v));
-                }
+        owned_voronoi = build_spherical_voronoi_neighbors(lattice);
+        &owned_voronoi
+    };
+    let mut edges = Vec::new();
+    for (u, nbrs) in adj.iter().enumerate() {
+        if seed.records[u].substrate != SurfaceDomain::Hydrospheric {
+            continue;
+        }
+        for &v in nbrs {
+            if seed.records[v as usize].substrate == SurfaceDomain::Hydrospheric {
+                edges.push(ordered_pair(u as u32, v));
             }
         }
     }

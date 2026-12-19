@@ -78,6 +78,25 @@ fn earth_13_chokepoints_resolve_on_real_earth_32k_seed() {
             cp.slug
         );
     }
+
+    let by_slug = |slug: &str| {
+        resolved
+            .iter()
+            .find(|c| c.slug == slug)
+            .unwrap_or_else(|| panic!("missing chokepoint {slug}"))
+    };
+    let suez = by_slug("suez_canal");
+    assert_eq!(
+        suez.resolved_edge.1.node_index, 8645,
+        "suez_canal approach B must stay mapped to Red Sea #8645 (got #{})",
+        suez.resolved_edge.1.node_index
+    );
+    let kiel = by_slug("kiel_canal");
+    assert_eq!(
+        kiel.resolved_edge.1.node_index, 2948,
+        "kiel_canal approach B must stay mapped to SW Baltic #2948 (got #{})",
+        kiel.resolved_edge.1.node_index
+    );
 }
 
 #[test]

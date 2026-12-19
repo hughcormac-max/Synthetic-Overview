@@ -1,40 +1,49 @@
 //! Hydrates a `MicroEarthFixture` + `BalanceCatalog` into a valid `bevy_ecs::World`.
 
-use bevy_ecs::prelude::World;
+use bevy_ecs::prelude::{Entity, World};
 use glam::Vec3;
 use sim_core::{
     AdminStatus, AstroNode, BodyKind, BodyTier, CohortGrid, CommodityId, CommodityTier,
     CultureAffinityMatrix, CultureId, DepositState, HouseholdCashPools, KeplerianElements,
     NodeDeposits, NodeEconomy, NodeEnvironment, NodeInfrastructure, NodeSociety, NodeSpatial,
     OrganisationId, ResourceCategory, StockpileGrid, SurfaceDomain, SurfaceNodeId, TrialStage,
-    build_simulation_world, unit_pos_to_lat_lon_deg,
+    build_simulation_world, step_ephemeris, unit_pos_to_lat_lon_deg,
 };
 use smallvec::{SmallVec, smallvec};
 
 use crate::balance::BalanceCatalog;
+use crate::earth_hydrate::build_utility_solver_config;
 use crate::earth_seed::DataError;
 use crate::micro_earth::MicroEarthFixture;
 use crate::micro_earth::hydrate_entities::{
-    insert_logistics_graph, spawn_asset_stacks, spawn_fleet_pools, spawn_organisations_and_agents,
+    insert_logistics_graph, insert_utility_networks, spawn_asset_stacks, spawn_fleet_pools,
+    spawn_organisations_and_agents,
 };
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
 use crate::solar_system::SUN_ID;
 use crate::world_seed::NO_SOVEREIGN_COUNTRY;
 
 /// Hydrates a complete deterministic `bevy_ecs::World` covering all `28` primitives,
-/// `3` `CommsLayer`s, `5` `Organisation`s, `Agent`s, and `SurfaceLogisticsGraph`.
+/// `3` `CommsLayer`s, `5` `Organisation`s, `Agent`s, `SurfaceLogisticsGraph`,
+/// `UtilitySolverConfig`, and `UtilityNetworkGraph`.
 pub fn hydrate_micro_earth_world(
     fixture: &MicroEarthFixture,
     catalog: &BalanceCatalog,
 ) -> Result<World, DataError> {
     let mut world = build_simulation_world(vec![micro_sun_body(), micro_earth_body()]);
+    step_ephemeris(&mut world, 0.0)?;
     world.insert_resource(CultureAffinityMatrix::identity(fixture.countries.countries.len()));
 
-    let land_indices = spawn_surface_nodes(&mut world, fixture)?;
+    let mut util_cfg = build_utility_solver_config(catalog);
+    util_cfg.has_ambient_oxidizer.insert(MICRO_EARTH_BODY_ID, true);
+    world.insert_resource(util_cfg);
+
+    let (node_entities, land_indices) = spawn_surface_nodes(&mut world, fixture)?;
     spawn_organisations_and_agents(&mut world, fixture, &land_indices)?;
-    spawn_asset_stacks(&mut world, catalog, &land_indices);
+    spawn_asset_stacks(&mut world, fixture, catalog, &node_entities, &land_indices);
     spawn_fleet_pools(&mut world);
     insert_logistics_graph(&mut world, fixture, &land_indices);
+    insert_utility_networks(&mut world, fixture, &land_indices);
     Ok(world)
 }
 
@@ -83,15 +92,17 @@ fn micro_earth_body() -> AstroNode {
 fn spawn_surface_nodes(
     world: &mut World,
     fixture: &MicroEarthFixture,
-) -> Result<[Vec<u32>; 3], DataError> {
+) -> Result<(Vec<Entity>, [Vec<u32>; 3]), DataError> {
     let area_km2 = (4.0 * std::f64::consts::PI * 6_371.0 * 6_371.0
         / f64::from(fixture.earth_seed.node_count)) as f32;
+    let mut node_entities = Vec::with_capacity(fixture.lattice.len());
     let mut country_land = [Vec::new(), Vec::new(), Vec::new()];
 
     for idx in 0..fixture.lattice.len() {
-        spawn_one_surface_node(world, fixture, idx, area_km2, &mut country_land)?;
+        let entity = spawn_one_surface_node(world, fixture, idx, area_km2, &mut country_land)?;
+        node_entities.push(entity);
     }
-    Ok(country_land)
+    Ok((node_entities, country_land))
 }
 
 fn spawn_one_surface_node(
@@ -100,7 +111,7 @@ fn spawn_one_surface_node(
     idx: usize,
     area_km2: f32,
     country_land: &mut [Vec<u32>; 3],
-) -> Result<(), DataError> {
+) -> Result<Entity, DataError> {
     let pos = fixture.lattice[idx];
     let (lat, lon) = unit_pos_to_lat_lon_deg(pos);
     let geo = fixture.earth_seed.records[idx];
@@ -137,58 +148,60 @@ fn spawn_one_surface_node(
     let sov_org = (wrec.sovereign_country_idx != NO_SOVEREIGN_COUNTRY)
         .then(|| OrganisationId(u32::from(wrec.sovereign_country_idx)));
 
-    world.spawn((
-        NodeSpatial {
-            id: node_id,
-            unit_pos: Vec3::new(pos.x as f32, pos.y as f32, pos.z as f32),
-            lat_deg: lat as f32,
-            lon_deg: lon as f32,
-            area_km2,
-            neighbors,
-        },
-        NodeEnvironment {
-            substrate: geo.substrate,
-            elevation_m: geo.elevation_m,
-            ruggedness: geo.ruggedness,
-            geo_rgb: geo.geo_rgb,
-            land_fraction: geo.land_fraction,
-            subsurface_shelter: 0.0,
-            local_insolation_factor: wrec.local_insolation_factor,
-            local_thermal_offset_k: 0.0,
-            local_radiation_shielding: 1.0,
-            geothermal_kinetic_potential: wrec.geothermal_kinetic_potential,
-            wind_capacity_factor: wrec.wind_capacity_factor,
-            hydro_potential: wrec.hydro_potential,
-            biosphere_fertility: wrec.biosphere_fertility,
-        },
-        deposits,
-        NodeInfrastructure::default(),
-        NodeEconomy {
-            stockpiles,
-            assets: Vec::new(),
-            local_logistics_throughput: if geo.substrate == SurfaceDomain::Lithic { 100.0 } else { 0.0 },
-            local_grp: (wrec.population as f64) * 25_000.0,
-            life_support_fulfillment: 1.0,
-            consumer_fulfillment: 1.0,
-            household_cash: HouseholdCashPools {
-                by_wealth_bucket: [1.0e5, 3.0e5, 8.0e5, 1.2e6, 2.0e6],
+    let entity = world
+        .spawn((
+            NodeSpatial {
+                id: node_id,
+                unit_pos: Vec3::new(pos.x as f32, pos.y as f32, pos.z as f32),
+                lat_deg: lat as f32,
+                lon_deg: lon as f32,
+                area_km2,
+                neighbors,
             },
-        },
-        NodeSociety {
-            sovereign_org_id: sov_org,
-            admin_status: AdminStatus::Core,
-            primary_culture: sov_org.map(|o| CultureId(o.0 as u16)),
-            culture_origins: sov_org
-                .map(|o| smallvec![(CultureId(o.0 as u16), wrec.population)])
-                .unwrap_or_default(),
-            cohort,
-            local_inequality: 0.32,
-            local_cohesion: 0.65,
-            local_unrest: 0.12,
-            political_clout: 1.0,
-        },
-    ));
-    Ok(())
+            NodeEnvironment {
+                substrate: geo.substrate,
+                elevation_m: geo.elevation_m,
+                ruggedness: geo.ruggedness,
+                geo_rgb: geo.geo_rgb,
+                land_fraction: geo.land_fraction,
+                subsurface_shelter: 0.0,
+                local_insolation_factor: wrec.local_insolation_factor,
+                local_thermal_offset_k: 0.0,
+                local_radiation_shielding: 1.0,
+                geothermal_kinetic_potential: wrec.geothermal_kinetic_potential,
+                wind_capacity_factor: wrec.wind_capacity_factor,
+                hydro_potential: wrec.hydro_potential,
+                biosphere_fertility: wrec.biosphere_fertility,
+            },
+            deposits,
+            NodeInfrastructure::default(),
+            NodeEconomy {
+                stockpiles,
+                assets: Vec::new(),
+                local_logistics_throughput: if geo.substrate == SurfaceDomain::Lithic { 100.0 } else { 0.0 },
+                local_grp: (wrec.population as f64) * 25_000.0,
+                life_support_fulfillment: 1.0,
+                consumer_fulfillment: 1.0,
+                household_cash: HouseholdCashPools {
+                    by_wealth_bucket: [1.0e5, 3.0e5, 8.0e5, 1.2e6, 2.0e6],
+                },
+            },
+            NodeSociety {
+                sovereign_org_id: sov_org,
+                admin_status: AdminStatus::Core,
+                primary_culture: sov_org.map(|o| CultureId(o.0 as u16)),
+                culture_origins: sov_org
+                    .map(|o| smallvec![(CultureId(o.0 as u16), wrec.population)])
+                    .unwrap_or_default(),
+                cohort,
+                local_inequality: 0.32,
+                local_cohesion: 0.65,
+                local_unrest: 0.12,
+                political_clout: 1.0,
+            },
+        ))
+        .id();
+    Ok(entity)
 }
 
 fn build_initial_stockpiles(substrate: SurfaceDomain, stage: TrialStage) -> Box<StockpileGrid> {
@@ -200,9 +213,9 @@ fn build_initial_stockpiles(substrate: SurfaceDomain, stage: TrialStage) -> Box<
                     continue;
                 }
                 let cell = stockpiles.get_mut(CommodityId::new(cat, tier));
-                cell.max_cap_kt = 5_000.0;
-                cell.target_buffer_kt = 1_500.0;
-                cell.current_kt = 1_500.0;
+                cell.max_cap_kt = 10_000.0;
+                cell.target_buffer_kt = 5_000.0;
+                cell.current_kt = 5_000.0;
                 cell.potential_spot = 100.0;
                 cell.potential_pipeline = 100.0;
             }

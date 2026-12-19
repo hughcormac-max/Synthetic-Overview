@@ -1,13 +1,31 @@
 //! Hermetic unit tests for Natural Earth `GeoJSON`, GPW scaling, and OECD -> WDI -> UN WPP ETL.
 
-use sim_core::AdminStatus;
-use sim_data::DataProvenance;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use sim_core::AdminStatus;
+use sim_data::{DataProvenance, EarthWorldSeed};
+
+use crate::error::BakerError;
 use crate::world::demographics::{
     build_country_seed_table, parse_oecd_sdmx_csv, parse_un_wpp_csv, parse_wdi_csv,
 };
 use crate::world::population::scale_country_populations;
 use crate::world::sovereignty::{lookup_sovereignty, parse_natural_earth_geojson};
+use crate::world::{WorldBakeInputs, run_world_bake};
+
+static WORLD_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn temp_world_dir(label: &str) -> PathBuf {
+    let id = WORLD_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "earth_baker_world_{label}_{}_{id}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create temp world test dir");
+    dir
+}
 
 #[test]
 fn geojson_sovereignty_assigns_core_and_overseas_territory_rollup() {
@@ -114,4 +132,72 @@ fn population_scaling_preserves_exact_country_totals() {
     assert_eq!(scaled[3] + scaled[4], 500_001);
     assert_eq!(scaled[3], 0);
     assert_eq!(scaled[5], 0);
+}
+
+#[test]
+fn lookup_sovereignty_prefers_core_over_overlapping_territory() {
+    let geojson = r#"{
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": { "ISO_A3": "TER", "SOV_A3": "OVR", "ADMIN": "Overlap Territory" },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]]
+                }
+            },
+            {
+                "type": "Feature",
+                "properties": { "ISO_A3": "COR", "SOV_A3": "COR", "ADMIN": "Core State" },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[2.0, 2.0], [8.0, 2.0], [8.0, 8.0], [2.0, 8.0], [2.0, 2.0]]]
+                }
+            }
+        ]
+    }"#;
+
+    let polys = parse_natural_earth_geojson(geojson).expect("parse geojson");
+    assert_eq!(lookup_sovereignty(&polys, 5.0, 5.0), Some(("COR", AdminStatus::Core)));
+    assert_eq!(lookup_sovereignty(&polys, 1.0, 1.0), Some(("OVR", AdminStatus::Territory)));
+}
+
+#[test]
+fn run_world_bake_validates_missing_geojson_and_synthetic_preview_in_temp_dir() {
+    let dir = temp_world_dir("preview");
+    let seed_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/seeds/earth_32000.soseed");
+    let world_out = dir.join("earth_preview.soworld");
+    let countries_out = dir.join("earth_countries_preview.ron");
+
+    let missing_geo = WorldBakeInputs {
+        earth_seed_path: &seed_path,
+        natural_earth_geojson: None,
+        gpw_population_tif: None,
+        oecd_csv: None,
+        wdi_csv: None,
+        un_wpp_csv: None,
+        world_output: &world_out,
+        countries_output: &countries_out,
+        synthetic_preview: false,
+    };
+    assert!(matches!(
+        run_world_bake(&missing_geo),
+        Err(BakerError::MissingRequiredArg("--natural-earth-geojson"))
+    ));
+
+    let preview = WorldBakeInputs {
+        synthetic_preview: true,
+        ..missing_geo
+    };
+    let report = run_world_bake(&preview).expect("synthetic world bake succeeds in temp dir");
+    assert_eq!(report.node_count, 32_000);
+    assert_eq!(report.country_count, 1);
+    assert!(report.total_population > 0);
+    assert_eq!(report.world_bytes, 24 + 32_000 * 72);
+
+    let decoded = EarthWorldSeed::read_from_path(&world_out).expect("decode temp SOWORLD1");
+    assert_eq!(decoded.node_count, 32_000);
+    let _ = fs::remove_dir_all(&dir);
 }

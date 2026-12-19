@@ -181,7 +181,9 @@ pub fn build_country_seed_table(
         let qual = derive_qualification(&education, gdp);
 
         let mut iso_a3 = [b'X'; 3];
-        iso_a3.copy_from_slice(&iso.as_bytes()[..3]);
+        let iso_bytes = iso.as_bytes();
+        let copy_len = iso_bytes.len().min(3);
+        iso_a3[..copy_len].copy_from_slice(&iso_bytes[..copy_len]);
         rows.push(CountrySeedProfile {
             iso_a3,
             name: name.clone(),

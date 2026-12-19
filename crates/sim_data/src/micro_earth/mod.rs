@@ -2,6 +2,7 @@
 
 mod hydrate;
 mod hydrate_entities;
+mod hydrate_utilities;
 mod topology;
 
 use bevy_ecs::prelude::World;

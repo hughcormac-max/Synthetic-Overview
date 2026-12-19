@@ -116,12 +116,18 @@ pub fn lookup_sovereignty(
     lat_deg: f64,
     lon_deg: f64,
 ) -> Option<(&str, AdminStatus)> {
+    let mut fallback: Option<(&str, AdminStatus)> = None;
     for poly in polygons {
         if poly.rings.iter().any(|r| point_in_polygon_ring(lon_deg, lat_deg, r)) {
-            return Some((poly.sov_a3.as_str(), poly.admin_status));
+            if poly.admin_status == AdminStatus::Core {
+                return Some((poly.sov_a3.as_str(), poly.admin_status));
+            }
+            if fallback.is_none() {
+                fallback = Some((poly.sov_a3.as_str(), poly.admin_status));
+            }
         }
     }
-    None
+    fallback
 }
 
 fn normalize_iso(raw: &str) -> Option<String> {
