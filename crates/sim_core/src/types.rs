@@ -144,6 +144,10 @@ pub enum TelemetryLens {
     BoneWhite,
     /// Natural surface albedo RGB coloring per `SurfaceNode`.
     Geography,
+    /// Sovereign political jurisdiction modulated by local population density.
+    SovereigntyPop,
+    /// Live solar terminator, irradiance, and connected power grid health.
+    SolarPowerGrid,
 }
 
 /// Explicit domain error type for `sim_core`.

@@ -187,6 +187,11 @@ fn hash_astro_nodes(world: &mut World, h: &mut Hasher64) {
 }
 
 fn hash_surface_nodes(world: &mut World, h: &mut Hasher64) {
+    hash_node_economies(world, h);
+    hash_node_societies(world, h);
+}
+
+fn hash_node_economies(world: &mut World, h: &mut Hasher64) {
     let mut econ_rows = Vec::new();
     let mut q_e = world.query::<(&NodeSpatial, &NodeEconomy)>();
     for (spatial, econ) in q_e.iter(world) {
@@ -196,19 +201,30 @@ fn hash_surface_nodes(world: &mut World, h: &mut Hasher64) {
     for (id, econ) in econ_rows {
         h.write_u16(id.body_id.0);
         h.write_u32(id.node_index);
-        for row in &econ.stockpiles.cells {
-            for cell in row {
-                h.write_f64(cell.current_kt);
-                h.write_f64(cell.incoming_in_transit_kt);
-                h.write_f64(cell.potential_spot);
-                h.write_f64(cell.potential_pipeline);
+        let has_stock = econ.stockpiles.cells.iter().flatten().any(|c| {
+            c.current_kt != 0.0
+                || c.incoming_in_transit_kt != 0.0
+                || c.potential_spot != 0.0
+                || c.potential_pipeline != 0.0
+        });
+        h.write_bytes(&[u8::from(has_stock)]);
+        if has_stock {
+            for row in &econ.stockpiles.cells {
+                for cell in row {
+                    h.write_f64(cell.current_kt);
+                    h.write_f64(cell.incoming_in_transit_kt);
+                    h.write_f64(cell.potential_spot);
+                    h.write_f64(cell.potential_pipeline);
+                }
             }
         }
         for cash in econ.household_cash.by_wealth_bucket {
             h.write_f64(cash);
         }
     }
+}
 
+fn hash_node_societies(world: &mut World, h: &mut Hasher64) {
     let mut soc_rows = Vec::new();
     let mut q_s = world.query::<(&NodeSpatial, &NodeSociety)>();
     for (spatial, soc) in q_s.iter(world) {
@@ -219,8 +235,12 @@ fn hash_surface_nodes(world: &mut World, h: &mut Hasher64) {
         h.write_u16(id.body_id.0);
         h.write_u32(id.node_index);
         h.write_u32(soc.sovereign_org_id.map_or(u32::MAX, |o| o.0));
-        for &c in &soc.cohort.cells {
-            h.write_u64(c);
+        let has_pop = soc.cohort.total_headcount() > 0;
+        h.write_bytes(&[u8::from(has_pop)]);
+        if has_pop {
+            for &c in &soc.cohort.cells {
+                h.write_u64(c);
+            }
         }
     }
 }
@@ -237,6 +257,8 @@ fn hash_asset_stacks(world: &mut World, h: &mut Hasher64) {
         h.write_u32(stack.count);
         h.write_f32(stack.avg_condition_health);
         h.write_f32(stack.utilization);
+        h.write_f32(stack.power_fulfillment);
+        h.write_f32(stack.compute_fulfillment);
         h.write_f64(stack.stored_energy_gwh);
         h.write_f64(stack.equipment_stock);
     }

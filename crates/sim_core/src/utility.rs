@@ -1,9 +1,14 @@
 //! Stage 0 hourly (`dt = 3600 s`) utility contracts for conserved regional power grids
 //! and zero-storage 3-layer compute networks.
 
+use std::collections::{HashMap, HashSet};
+
+use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
-use crate::types::OrganisationId;
+use crate::assets::{AssetOutput, ClassAArchetype};
+use crate::resources::CommodityId;
+use crate::types::{AssetPresetId, AstroNodeId, CorridorId, OrganisationId, SurfaceNodeId};
 
 /// Fixed hourly simulation step for Stage 0 `Power -> Compute` solves (`3,600 s`).
 pub const HOURLY_TICK_SEC: f64 = 3_600.0;
@@ -136,4 +141,115 @@ impl ComputeNetworkTelemetry {
     pub fn overuse(&self) -> f64 {
         (self.used_compute - self.avail_compute).max(0.0)
     }
+}
+
+/// Fuel conversion efficiency and oxidizer requirement for a thermal/nuclear `PowerSourceKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UtilityFuelSpec {
+    pub source: PowerSourceKind,
+    pub fuel_commodity: Option<CommodityId>,
+    pub gwh_e_per_kt: f64,
+    pub thermal_efficiency: f64,
+    pub requires_oxidizer: bool,
+}
+
+/// Minimal pure-`sim_core` projection of an asset preset required by the hourly utility solver.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UtilityPresetSpec {
+    pub preset_id: AssetPresetId,
+    pub archetype: ClassAArchetype,
+    pub output: AssetOutput,
+    pub output_rate: f64,
+    pub power_draw_gw: f64,
+    pub power_priority: PowerPriority,
+    pub applies_diurnal_curve: bool,
+    pub local_compute_gen: f64,
+    pub local_compute_load: f64,
+    pub exportable_compute: bool,
+    pub power_source: Option<PowerSourceKind>,
+    pub ocean_adjacency_bonus: f64,
+    pub storage_round_trip_eta: f64,
+}
+
+/// Zero-I/O ECS configuration resource driving `step_hourly_utilities`.
+#[derive(Resource, Debug, Clone)]
+pub struct UtilitySolverConfig {
+    pub solar_constant_w_m2: f64,
+    pub diurnal_urban_curve: DiurnalCurveSpec,
+    pub compute_idle_power_fraction: f64,
+    pub power_line_loss_per_1000km: f64,
+    pub fuel_specs: Vec<UtilityFuelSpec>,
+    pub presets: HashMap<AssetPresetId, UtilityPresetSpec>,
+    pub provider_contracts: HashMap<OrganisationId, OrganisationId>,
+    pub public_web_firewalls: HashSet<OrganisationId>,
+    pub has_ambient_oxidizer: HashMap<AstroNodeId, bool>,
+}
+
+/// High-voltage power transmission corridor linking two `SurfaceNode`s on the same body.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PowerCorridorEdge {
+    pub id: CorridorId,
+    pub node_a: SurfaceNodeId,
+    pub node_b: SurfaceNodeId,
+    pub distance_km: f64,
+    pub capacity_gw: f64,
+    pub operational: bool,
+}
+
+/// Intra-body fiber/comms corridor tagged with a strict `CommsLayer`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CommsCorridorEdge {
+    pub id: CorridorId,
+    pub node_a: SurfaceNodeId,
+    pub node_b: SurfaceNodeId,
+    pub distance_km: f64,
+    pub capacity_compute: f64,
+    pub layer: CommsLayer,
+    pub operational: bool,
+}
+
+/// ECS resource storing all intra-body power and comms utility network corridors.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct UtilityNetworkGraph {
+    pub power_corridors: Vec<PowerCorridorEdge>,
+    pub comms_corridors: Vec<CommsCorridorEdge>,
+}
+
+/// Compact per-node telemetry snapshot emitted by `step_hourly_utilities`.
+/// `dominant_comms_layer`: `0 = PublicWeb`, `1 = PrivateOrg`, `2 = AirGapped`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct NodeUtilitySnapshot {
+    pub solar_irradiance_w_m2: f32,
+    pub cos_zenith: f32,
+    pub local_solar_hour: f32,
+    pub grid_id: u32,
+    pub power_gen_gw: f32,
+    pub power_load_gw: f32,
+    pub power_fulfillment: f32,
+    pub storage_soc_frac: f32,
+    pub compute_gen: f32,
+    pub compute_load: f32,
+    pub compute_fulfillment: f32,
+    pub dominant_comms_layer: u8,
+}
+
+/// Global hourly summary returned by `step_hourly_utilities`.
+/// `fuel_burned_kt_this_hour` order: `[Coal, OilPeaker, GasCcgt, NuclearFission]`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct UtilityStepSummary {
+    pub sim_time_sec: f64,
+    pub grid_count: u32,
+    pub max_power_residual_gw: f64,
+    pub weighted_power_fulfillment: f64,
+    pub p0_power_fulfillment: f64,
+    pub compute: ComputeNetworkTelemetry,
+    pub fuel_burned_kt_this_hour: [f64; 4],
+}
+
+/// Persistent ECS telemetry resource updated in place each hour (reusing `Vec` capacity).
+#[derive(Resource, Debug, Clone, Default)]
+pub struct UtilityStepTelemetry {
+    pub summary: UtilityStepSummary,
+    pub grids: Vec<ConnectedPowerGridTelemetry>,
+    pub body_nodes: HashMap<AstroNodeId, Vec<NodeUtilitySnapshot>>,
 }

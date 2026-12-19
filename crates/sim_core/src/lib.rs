@@ -18,11 +18,14 @@ pub mod ephemeris;
 pub mod fibonacci;
 pub mod governance;
 pub mod logistics;
+pub mod mesh;
+mod mesh_buckets;
 pub mod resources;
 pub mod soak;
 pub mod society;
 pub mod types;
 pub mod utility;
+pub mod utility_solver;
 pub mod world;
 
 pub use assets::{
@@ -48,6 +51,9 @@ pub use logistics::{
     CargoBatch, ChokepointInstance, ChokepointKind, ChokepointStatus, StalledCargoEntry,
     StalledCargoKey, SurfaceLogisticsGraph, TerminalTier, TransportCorridor, TransportMode,
 };
+pub use mesh::{
+    build_node_spatial_neighbors, build_spherical_voronoi_neighbors, great_circle_distance_km,
+};
 pub use resources::{
     COMMODITY_TIER_COUNT, CommodityId, CommodityTier, PotentialCurveParams,
     RESOURCE_CATEGORY_COUNT, ResourceCategory, ResourceStage, StockpileCell, StockpileGrid,
@@ -69,8 +75,15 @@ pub use types::{
     SurfaceNodeId, TelemetryLens, TrialStage,
 };
 pub use utility::{
-    CommsLayer, ComputeInterface, ComputeNetworkTelemetry, ConnectedPowerGridTelemetry,
-    DiurnalCurveSpec, HOURLY_TICK_SEC, PowerPriority, PowerSourceKind, evaluate_diurnal_multiplier,
+    CommsCorridorEdge, CommsLayer, ComputeInterface, ComputeNetworkTelemetry,
+    ConnectedPowerGridTelemetry, DiurnalCurveSpec, HOURLY_TICK_SEC, NodeUtilitySnapshot,
+    PowerCorridorEdge, PowerPriority, PowerSourceKind, UtilityFuelSpec, UtilityNetworkGraph,
+    UtilityPresetSpec, UtilitySolverConfig, UtilityStepSummary, UtilityStepTelemetry,
+    evaluate_diurnal_multiplier,
+};
+pub use utility_solver::{
+    AU_KM, body_orientation, compute_eclipse_factor, compute_local_solar_hour,
+    compute_solar_irradiance, step_hourly_utilities,
 };
 pub use world::{
     AstroNode, AstroPosition, DepositState, NodeDeposits, NodeEconomy, NodeEnvironment,
