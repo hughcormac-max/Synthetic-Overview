@@ -42,17 +42,20 @@ pub fn write_json(path: &Path, report: &SoakReport) -> Result<(), String> {
 pub fn write_csv(path: &Path, report: &SoakReport) -> Result<(), String> {
     ensure_parent(path)?;
     let mut out = String::from(
-        "day,sim_time_sec,state_hash,total_population,max_power_residual_gw,mass_residual_kt\n",
+        "day,sim_time_sec,state_hash,total_population,max_power_residual_gw,max_compute_overuse,weighted_power_fulfillment,p0_power_fulfillment,mass_residual_kt\n",
     );
     for m in &report.daily_metrics {
         let _ = writeln!(
             out,
-            "{},{},{:#018x},{},{},{}",
+            "{},{},{:#018x},{},{},{},{},{},{}",
             m.day,
             m.sim_time_sec,
             m.state_hash,
             m.total_population,
             m.max_power_residual_gw,
+            m.max_compute_overuse,
+            m.weighted_power_fulfillment,
+            m.p0_power_fulfillment,
             m.mass_residual_kt
         );
     }

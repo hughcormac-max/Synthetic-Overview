@@ -1,5 +1,7 @@
 //! Tiered Hard-Fail and Balanced Equilibrium invariant checks for `tools/sim_soak`.
 
+use std::collections::HashSet;
+
 use bevy_ecs::prelude::World;
 use sim_core::{
     AssetStack, ClassAArchetype, ClassBCorridorKind, ClassCFleetKind, CohortGrid,
@@ -8,60 +10,67 @@ use sim_core::{
 };
 use sim_data::BalanceCatalog;
 
-/// Runs all Slice 0 contract, cohort, stockpile, primitive, and chokepoint checks on `world`.
-pub fn evaluate_world_checks(
-    world: &mut World,
-    catalog: &BalanceCatalog,
-    slice_gate: SliceGate,
-    bounds: &SoakAcceptanceBounds,
-    replay_hash: Option<u64>,
-    final_hash: u64,
-    is_full_micro_earth: bool,
-) -> Vec<InvariantCheckResult> {
+use crate::utility_checks::{UtilityRunTelemetry, append_slice1_utility_checks};
+
+/// Evaluation inputs for end-of-soak world invariant verification.
+#[derive(Debug, Clone, Copy)]
+pub struct CheckContext<'a> {
+    pub catalog: &'a BalanceCatalog,
+    pub slice_gate: SliceGate,
+    pub bounds: &'a SoakAcceptanceBounds,
+    pub replay_hash: Option<u64>,
+    pub final_hash: u64,
+    pub is_micro_earth: bool,
+    pub has_hydrated_nodes: bool,
+    pub utility: Option<UtilityRunTelemetry>,
+}
+
+/// Runs all Slice 0 contract, stockpile, cohort, chokepoint, and Slice 1+ utility checks.
+pub fn evaluate_world_checks(world: &mut World, ctx: &CheckContext<'_>) -> Vec<InvariantCheckResult> {
     let mut checks = Vec::new();
 
-    if let Some(other_hash) = replay_hash {
-        let passed = !bounds.require_exact_determinism || other_hash == final_hash;
-        checks.push(InvariantCheckResult {
-            name: "determinism_replay_hash".to_string(),
-            passed,
-            observed: format!("0x{final_hash:016x} vs 0x{other_hash:016x}"),
-            bound: "exact match".to_string(),
-        });
+    if let Some(other_hash) = ctx.replay_hash {
+        checks.push(check_determinism(ctx.final_hash, other_hash, ctx.bounds));
     }
 
     checks.push(InvariantCheckResult {
         name: "balance_catalog_valid".to_string(),
-        passed: catalog.validate().is_ok(),
-        observed: format!("{:?} ({} presets)", catalog.stage, catalog.presets.len()),
+        passed: ctx.catalog.validate().is_ok(),
+        observed: format!(
+            "{:?} ({} presets)",
+            ctx.catalog.stage,
+            ctx.catalog.presets.len()
+        ),
         bound: "28 primitives + closure rules".to_string(),
     });
 
-    if is_full_micro_earth {
+    if ctx.has_hydrated_nodes {
         checks.push(check_stockpiles(world));
         checks.push(check_cohorts(world));
         checks.push(check_organisations(world));
-        checks.push(check_primitive_coverage(world, catalog));
     }
-    checks.push(check_chokepoints(world, is_full_micro_earth));
+    if ctx.is_micro_earth {
+        checks.push(check_primitive_coverage(world, ctx.catalog));
+    }
+    checks.push(check_chokepoints(world, ctx.is_micro_earth));
 
-    // Gate hooks for Slices 1-3 equilibrium bounds (wired cleanly once solvers land).
-    let gate_label = format!("{slice_gate:?}");
-    if slice_gate != SliceGate::Slice0Contract {
-        checks.push(InvariantCheckResult {
-            name: format!("slice_gate_deferred_bounds_{gate_label}"),
-            passed: true,
-            observed: "Slice 0 contract harness active".to_string(),
-            bound: format!(
-                "power>={:.2}, P0>={:.2}, life_support>={:.2}",
-                bounds.min_weighted_power_fulfillment,
-                bounds.min_p0_power_fulfillment,
-                bounds.min_life_support_fulfillment
-            ),
-        });
-    }
+    append_slice1_utility_checks(&mut checks, ctx.slice_gate, ctx.bounds, ctx.utility);
 
     checks
+}
+
+fn check_determinism(
+    final_hash: u64,
+    other_hash: u64,
+    bounds: &SoakAcceptanceBounds,
+) -> InvariantCheckResult {
+    let passed = !bounds.require_exact_determinism || other_hash == final_hash;
+    InvariantCheckResult {
+        name: "determinism_replay_hash".to_string(),
+        passed,
+        observed: format!("0x{final_hash:016x} vs 0x{other_hash:016x}"),
+        bound: "exact match".to_string(),
+    }
 }
 
 fn check_stockpiles(world: &mut World) -> InvariantCheckResult {
@@ -89,8 +98,11 @@ fn check_cohorts(world: &mut World) -> InvariantCheckResult {
         if soc.cohort.validate_invariants().is_err() {
             errors += 1;
         }
-        total_pop += soc.cohort.total_headcount();
-        rollup.add_assign_exact(&soc.cohort);
+        let headcount = soc.cohort.total_headcount();
+        if headcount > 0 {
+            total_pop += headcount;
+            rollup.add_assign_exact(&soc.cohort);
+        }
     }
     let rollup_ok = rollup.validate_invariants().is_ok() && rollup.total_headcount() == total_pop;
     InvariantCheckResult {
@@ -120,7 +132,6 @@ fn check_organisations(world: &mut World) -> InvariantCheckResult {
 }
 
 fn check_primitive_coverage(world: &mut World, catalog: &BalanceCatalog) -> InvariantCheckResult {
-    use std::collections::HashSet;
     let mut seen_a = HashSet::new();
     let mut q = world.query::<&AssetStack>();
     for stack in q.iter(world) {

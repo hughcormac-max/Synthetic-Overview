@@ -3,8 +3,13 @@
 //! Headless deterministic soak harness for Synthetic Overview Earth Trial 1.
 
 mod checks;
+mod fixtures;
 mod report;
 mod runner;
+mod utility_checks;
+
+#[cfg(test)]
+mod checks_tests;
 
 use std::path::PathBuf;
 
