@@ -9,7 +9,7 @@ use sim_data::{BalanceCatalog, build_micro_earth_fixture, hydrate_micro_earth_wo
 use crate::checks::{CheckContext, evaluate_world_checks};
 use crate::runner::{FixtureKind, SoakConfig, run_soak};
 use crate::slice2_checks::Slice2RunTelemetry;
-use crate::utility_checks::UtilityRunTelemetry;
+use crate::utility_checks::{NeumaierSum, UtilityRunTelemetry};
 
 fn check_by_name<'a>(checks: &'a [InvariantCheckResult], name: &str) -> &'a InvariantCheckResult {
     checks
@@ -26,7 +26,7 @@ fn passing_utility() -> UtilityRunTelemetry {
 }
 
 fn passing_slice2() -> Slice2RunTelemetry {
-    let mut s2 = Slice2RunTelemetry::begin(1_000.0, 24, 30);
+    let mut s2 = Slice2RunTelemetry::begin(NeumaierSum::from_scalar(1_000.0), 24, 30);
     for day in 1..=35 {
         let econ = EconomyStepSummary {
             total_produced_kt: 10.0,
@@ -44,9 +44,9 @@ fn passing_slice2() -> Slice2RunTelemetry {
             ..Default::default()
         };
         let cur_mass = 1_000.0 + f64::from(day) * (10.0 - 7.0 - 1.0 - 0.5 - 0.1);
-        s2.record_day(day, 1.0, &econ, &logi, cur_mass);
+        s2.record_day(day, 1.0, &econ, &logi, NeumaierSum::from_scalar(cur_mass));
     }
-    s2.finish(1_000.0 + 35.0 * 1.4);
+    s2.finish(NeumaierSum::from_scalar(1_000.0 + 35.0 * 1.4));
     s2
 }
 
@@ -56,6 +56,7 @@ fn slice2_gate_passes_and_removes_deferred_placeholder() {
     let fixture = build_micro_earth_fixture(TrialStage::Trial1a).expect("fixture");
     let mut world = hydrate_micro_earth_world(&fixture, &catalog).expect("world");
     let bounds = SoakAcceptanceBounds::default();
+    let s2 = passing_slice2();
     let ctx = CheckContext {
         catalog: &catalog,
         slice_gate: SliceGate::Slice2Logistics365d,
@@ -65,7 +66,8 @@ fn slice2_gate_passes_and_removes_deferred_placeholder() {
         is_micro_earth: true,
         has_hydrated_nodes: true,
         utility: Some(passing_utility()),
-        slice2: Some(passing_slice2()),
+        slice2: Some(&s2),
+        slice3: None,
     };
     let checks = evaluate_world_checks(&mut world, &ctx);
     assert!(
@@ -105,7 +107,8 @@ fn slice2_gate_detects_mass_life_support_and_price_breaches() {
         is_micro_earth: true,
         has_hydrated_nodes: true,
         utility: Some(passing_utility()),
-        slice2: Some(bad),
+        slice2: Some(&bad),
+        slice3: None,
     };
     let checks = evaluate_world_checks(&mut world, &ctx);
     assert!(!check_by_name(&checks, "slice2_global_mass_conservation").passed);

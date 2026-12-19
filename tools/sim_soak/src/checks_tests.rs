@@ -50,6 +50,7 @@ fn run_slice1_checks(
         has_hydrated_nodes: true,
         utility: telemetry,
         slice2: None,
+        slice3: None,
     };
     evaluate_world_checks(world, &ctx)
 }

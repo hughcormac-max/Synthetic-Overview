@@ -2,14 +2,14 @@
 
 use sim_core::{InvariantCheckResult, SliceGate, SoakAcceptanceBounds};
 
-pub use crate::slice2_telemetry::{Slice2RunTelemetry, compute_total_world_mass_kt};
+pub use crate::slice2_telemetry::{Slice2RunTelemetry, compute_total_world_mass_compensated};
 
 /// Appends Slice 2+ global mass conservation, life-support fulfillment, and price-ratio checks.
 pub fn append_slice2_logistics_checks(
     checks: &mut Vec<InvariantCheckResult>,
     slice_gate: SliceGate,
     bounds: &SoakAcceptanceBounds,
-    telemetry: Option<Slice2RunTelemetry>,
+    telemetry: Option<&Slice2RunTelemetry>,
 ) {
     if !matches!(
         slice_gate,
@@ -28,24 +28,9 @@ pub fn append_slice2_logistics_checks(
         return;
     };
 
-    checks.push(check_global_mass_conservation(&t, bounds));
-    checks.push(check_life_support_fulfillment(&t, bounds));
-    checks.push(check_median_price_ratio(&t, bounds));
-
-    if slice_gate == SliceGate::Slice3Equilibrium5yr {
-        checks.push(InvariantCheckResult {
-            name: "slice_gate_deferred_bounds_Slice3Equilibrium5yr".to_string(),
-            passed: true,
-            observed: "Slice 1-2 invariants enforced; Slice 3 demographic/macro solvers pending"
-                .to_string(),
-            bound: format!(
-                "pop_drift<={:.2}, cpi_drift<={:.2}, unemp<={:.2}",
-                bounds.max_pop_drift_frac,
-                bounds.max_cpi_annual_drift_frac,
-                bounds.max_unemployment_rate
-            ),
-        });
-    }
+    checks.push(check_global_mass_conservation(t, bounds));
+    checks.push(check_life_support_fulfillment(t, bounds));
+    checks.push(check_median_price_ratio(t, bounds));
 }
 
 fn check_global_mass_conservation(

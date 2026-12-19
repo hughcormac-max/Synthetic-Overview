@@ -8,6 +8,8 @@ mod report;
 mod runner;
 mod slice2_checks;
 mod slice2_telemetry;
+mod slice3_checks;
+mod slice3_telemetry;
 mod step_loops;
 mod utility_checks;
 
@@ -15,6 +17,8 @@ mod utility_checks;
 mod checks_tests;
 #[cfg(test)]
 mod slice2_checks_tests;
+#[cfg(test)]
+mod slice3_checks_tests;
 
 use std::path::PathBuf;
 

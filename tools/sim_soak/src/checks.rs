@@ -11,6 +11,7 @@ use sim_core::{
 use sim_data::BalanceCatalog;
 
 use crate::slice2_checks::{Slice2RunTelemetry, append_slice2_logistics_checks};
+use crate::slice3_checks::{Slice3RunTelemetry, append_slice3_equilibrium_checks};
 use crate::utility_checks::{UtilityRunTelemetry, append_slice1_utility_checks};
 
 /// Evaluation inputs for end-of-soak world invariant verification.
@@ -24,7 +25,8 @@ pub struct CheckContext<'a> {
     pub is_micro_earth: bool,
     pub has_hydrated_nodes: bool,
     pub utility: Option<UtilityRunTelemetry>,
-    pub slice2: Option<Slice2RunTelemetry>,
+    pub slice2: Option<&'a Slice2RunTelemetry>,
+    pub slice3: Option<&'a Slice3RunTelemetry>,
 }
 
 /// Runs all Slice 0 contract, stockpile, cohort, chokepoint, and Slice 1+ utility checks.
@@ -58,6 +60,7 @@ pub fn evaluate_world_checks(world: &mut World, ctx: &CheckContext<'_>) -> Vec<I
 
     append_slice1_utility_checks(&mut checks, ctx.slice_gate, ctx.bounds, ctx.utility);
     append_slice2_logistics_checks(&mut checks, ctx.slice_gate, ctx.bounds, ctx.slice2);
+    append_slice3_equilibrium_checks(world, &mut checks, ctx.slice_gate, ctx.bounds, ctx.slice3);
 
     checks
 }
