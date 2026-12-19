@@ -24,6 +24,7 @@ pub mod logistics_solver;
 pub mod macro_solver;
 pub mod mesh;
 mod mesh_buckets;
+mod neumaier;
 pub mod resources;
 pub mod soak;
 pub mod society;

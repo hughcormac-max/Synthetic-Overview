@@ -10,6 +10,7 @@ use crate::assets::{ClassCFleetKind, ScalarFleetPool};
 use crate::logistics::{
     CargoBatch, ChokepointStatus, SurfaceLogisticsGraph, TransportMode,
 };
+use crate::logistics_solver::LogisticsSummaryAccum;
 use crate::logistics_solver::graph_extract::{is_chokepoint_blocked, ordered_pair};
 use crate::logistics_solver::types::LogisticsSolverConfig;
 use crate::resources::{
@@ -90,6 +91,7 @@ pub(super) struct LogisticsSolverScratch {
     pub candidates: Vec<FlowCandidate>,
     pub feeder_edge_caps: Vec<f64>,
     pub deferred_batches: Vec<(u64, CargoBatch)>,
+    pub summary_acc: LogisticsSummaryAccum,
 
     // Pass 3 flat normalization buffers
     pub export_sum: Vec<f64>,
@@ -125,6 +127,7 @@ impl LogisticsSolverScratch {
         self.candidates.clear();
         self.feeder_edge_caps.clear();
         self.deferred_batches.clear();
+        self.summary_acc.reset();
     }
 
     pub fn prepare_pass3_buffers(&mut self, corridor_count: usize, cp_count: usize) {

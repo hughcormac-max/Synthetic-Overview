@@ -2,10 +2,10 @@
 //! destination headroom, corridor/feeder capacities, chokepoint daily caps, `ScalarFleetPool`
 //! limits, and origin fuel stockpiles, followed by strictly mass-conserved commit.
 
-use crate::logistics::{CargoBatch, SurfaceLogisticsGraph, TransportMode};
+use crate::logistics::{CargoBatch, SurfaceLogisticsGraph};
 use crate::logistics_solver::flow::pipeline_loss_fraction;
 use crate::logistics_solver::scratch::{CELL_COUNT, LogisticsSolverScratch, cell_flat_idx};
-use crate::logistics_solver::types::{LogisticsSolverConfig, LogisticsStepSummary};
+use crate::logistics_solver::types::LogisticsSolverConfig;
 use crate::resources::{CommodityTier, ResourceCategory};
 use crate::types::OrganisationId;
 
@@ -17,7 +17,6 @@ pub(super) fn run_pass3_normalize_and_commit(
     config: &LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
-    summary: &mut LogisticsStepSummary,
 ) {
     if scratch.candidates.is_empty() {
         return;
@@ -25,7 +24,7 @@ pub(super) fn run_pass3_normalize_and_commit(
     scratch.prepare_pass3_buffers(graph.corridors.len(), graph.chokepoints.len());
     accumulate_demands(graph, scratch);
     compute_scale_factors(config, graph, scratch);
-    commit_normalized_flows(day, config, graph, scratch, summary);
+    commit_normalized_flows(day, config, graph, scratch);
 }
 
 fn accumulate_demands(graph: &SurfaceLogisticsGraph, scratch: &mut LogisticsSolverScratch) {
@@ -117,7 +116,6 @@ fn commit_normalized_flows(
     config: &LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
-    summary: &mut LogisticsStepSummary,
 ) {
     let cand_len = scratch.candidates.len();
     for i in 0..cand_len {
@@ -127,7 +125,7 @@ fn commit_normalized_flows(
         if mass_kt <= MASS_EPS {
             continue;
         }
-        apply_committed_flow(day, &cand, mass_kt, config, graph, scratch, summary);
+        apply_committed_flow(day, &cand, mass_kt, config, graph, scratch);
     }
 }
 
@@ -206,7 +204,6 @@ fn apply_committed_flow(
     config: &LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
-    summary: &mut LogisticsStepSummary,
 ) {
     let ci = cand.commodity.category.index();
     let ti = cand.commodity.tier.index();
@@ -223,18 +220,10 @@ fn apply_committed_flow(
             (scratch.nodes[cand.origin_slot].stockpiles.cells[fci][fti].current_kt - fuel_burned)
                 .max(0.0);
         scratch.nodes[cand.origin_slot].mark_dirty(fci, fti);
-        summary.fuel_burned_by_commodity_kt[fci][fti] += fuel_burned;
-        summary.total_fuel_burned_kt += fuel_burned;
+        scratch.summary_acc.fuel_burned.add(fci, fti, fuel_burned);
     }
 
-    summary.dispatched_kt += mass_kt;
-    match cand.mode {
-        TransportMode::LocalFeeder => summary.local_feeder_kt += mass_kt,
-        TransportMode::Rail => summary.rail_kt += mass_kt,
-        TransportMode::Pipeline => summary.pipeline_kt += mass_kt,
-        TransportMode::Maritime => summary.maritime_kt += mass_kt,
-        TransportMode::AirCargo => summary.air_cargo_kt += mass_kt,
-    }
+    scratch.summary_acc.add_dispatch(cand.mode, mass_kt);
 
     if cand.delay_days == 0 {
         let loss_frac = pipeline_loss_fraction(cand.mode, cand.distance_km, config);
@@ -242,9 +231,10 @@ fn apply_committed_flow(
         let delivered = mass_kt - loss;
         scratch.nodes[cand.dest_slot].stockpiles.cells[ci][ti].current_kt += delivered;
         scratch.nodes[cand.dest_slot].mark_dirty(ci, ti);
-        summary.arrived_kt += delivered;
-        summary.pipeline_loss_by_commodity_kt[ci][ti] += loss;
-        summary.total_pipeline_loss_kt += loss;
+        scratch.summary_acc.arrived_kt.add(delivered);
+        if loss > 0.0 {
+            scratch.summary_acc.pipeline_loss.add(ci, ti, loss);
+        }
     } else if let Some(c_idx) = cand.corridor_idx {
         let fleet_pool_id = cand.fleet_slot.map(|s| scratch.fleets[s].id);
         let locked_fleet_kt_km_day = if fleet_pool_id.is_some() {

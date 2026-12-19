@@ -15,7 +15,6 @@ pub(super) struct PowerPassOutcome {
     pub fuel_burned_kt: [f64; 4],
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_source_tier(
     body_id: AstroNodeId,
     has_o2: bool,
@@ -23,7 +22,6 @@ pub(super) fn dispatch_source_tier(
     tier_idx: usize,
     needed_gw: f64,
     scratch: &mut UtilitySolverScratch,
-    outcome: &mut PowerPassOutcome,
 ) -> f64 {
     let spec = scratch.fuel_map.spec_for(source);
     if let Some(s) = spec
@@ -47,7 +45,7 @@ pub(super) fn dispatch_source_tier(
         return 0.0;
     }
     let scale = (needed_gw / total_avail).min(1.0);
-    commit_tier_dispatch(body_id, source, spec, scale, scratch, outcome)
+    commit_tier_dispatch(body_id, source, spec, scale, scratch)
 }
 
 fn collect_tier_capacities(
@@ -113,7 +111,6 @@ fn commit_tier_dispatch(
     spec: Option<UtilityFuelSpec>,
     scale: f64,
     scratch: &mut UtilitySolverScratch,
-    outcome: &mut PowerPassOutcome,
 ) -> f64 {
     let mut dispatched_total = 0.0_f64;
     let summary_slot = fuel_summary_slot(source);
@@ -152,8 +149,10 @@ fn commit_tier_dispatch(
                 *scratch.fuel_burned_overflow.entry(key).or_insert(0.0) += burn;
                 burn
             };
-            if let Some(slot) = summary_slot {
-                outcome.fuel_burned_kt[slot] += burn_kt;
+            if let Some(slot) = summary_slot
+                && burn_kt > 0.0
+            {
+                scratch.fuel_burned_acc[slot].add(burn_kt);
             }
             burn_kt * s.gwh_e_per_kt
         } else {
