@@ -127,26 +127,42 @@ fn headless_offscreen_render_produces_valid_png_and_zero_wgpu_errors() {
         pixels_per_point: 1.0,
         software_adapter: false,
         format: ProbeTextureFormat::Rgba8Unorm,
-        steps: vec![ScenarioStep {
-            label: "earth_tiny".into(),
-            width: None,
-            height: None,
-            pixels_per_point: None,
-            advance_hours: 0,
-            state: None,
-            inputs: Vec::new(),
-            capture: true,
-            checks: vec![StepAssertion::NonBlank {
-                min_non_void_frac: 0.005,
-                max_non_void_frac: 0.99,
-            }],
-        }],
+        steps: vec![
+            ScenarioStep {
+                label: "prime_silent".into(),
+                width: None,
+                height: None,
+                pixels_per_point: None,
+                advance_hours: 1,
+                state: None,
+                inputs: Vec::new(),
+                capture: false,
+                checks: Vec::new(),
+            },
+            ScenarioStep {
+                label: "earth_tiny".into(),
+                width: None,
+                height: None,
+                pixels_per_point: None,
+                advance_hours: 0,
+                state: None,
+                inputs: Vec::new(),
+                capture: true,
+                checks: vec![StepAssertion::NonBlank {
+                    min_non_void_frac: 0.005,
+                    max_non_void_frac: 0.99,
+                }],
+            },
+        ],
     };
 
     let manifest = client_probe::runner::run_scenario(&sc, &out_dir, None)
         .expect("headless offscreen scenario should succeed");
     assert!(manifest.all_passed, "assertions failed: {:#?}", manifest.steps);
     assert!(manifest.steps[0].wgpu_errors.is_empty());
+    assert!(!out_dir.join("prime_silent.png").exists());
+    assert!(out_dir.join("prime_silent.json").exists());
+    assert!(manifest.steps[1].wgpu_errors.is_empty());
     assert!(out_dir.join("earth_tiny.png").exists());
     assert!(out_dir.join("earth_tiny.json").exists());
     assert!(out_dir.join("manifest.json").exists());

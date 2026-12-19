@@ -211,6 +211,7 @@ fn run_single_step(
     }
 
     // Final capture settle frame ensures HudActions and egui layout changes appear in pixels.
+    let need_pixels = step.capture || !step.checks.is_empty();
     let final_out = render_one_frame(
         app,
         session,
@@ -218,16 +219,87 @@ fn run_single_step(
         0.0,
         viewport_px,
         *sim_clock_time,
-        step.capture || !step.checks.is_empty(),
+        need_pixels,
     )?;
     app.apply_hud_actions(final_out.actions.clone());
 
+    let eval = evaluate_final_frame(
+        app,
+        step,
+        need_pixels,
+        viewport_px,
+        &final_out,
+        prior_images,
+        baseline,
+        out_dir,
+    )?;
+
+    let sidecar = build_sidecar(
+        app,
+        session,
+        step,
+        ppp,
+        &final_out,
+        eval.pixel_stats,
+        eval.pick_probes,
+        eval.assertions,
+    );
+    let sidecar_text = serde_json::to_string_pretty(&sidecar)
+        .map_err(|e| format!("failed to serialize sidecar '{}': {e}", step.label))?;
+    fs::write(out_dir.join(format!("{}.json", step.label)), sidecar_text)
+        .map_err(|e| format!("failed to write sidecar '{}': {e}", step.label))?;
+    Ok((sidecar, eval.image))
+}
+
+struct FinalFrameEval {
+    image: Option<RgbaImage>,
+    pixel_stats: PixelStats,
+    assertions: Vec<AssertionOutcome>,
+    pick_probes: Vec<PickProbeResult>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_final_frame(
+    app: &ClientApp,
+    step: &ScenarioStep,
+    need_pixels: bool,
+    viewport_px: Vec2,
+    final_out: &OffscreenFrameOutput,
+    prior_images: &BTreeMap<String, RgbaImage>,
+    baseline: Option<&BaselineConfig<'_>>,
+    out_dir: &Path,
+) -> Result<FinalFrameEval, String> {
+    if !need_pixels {
+        let pixel_stats = PixelStats {
+            width: final_out.width,
+            height: final_out.height,
+            mean_luma: 0.0,
+            non_void_frac: 0.0,
+            opaque_frac: 0.0,
+            unique_quantized_colors: 0,
+        };
+        let err_check = AssertionOutcome {
+            name: "zero_wgpu_errors".into(),
+            passed: final_out.wgpu_errors.is_empty(),
+            observed: if final_out.wgpu_errors.is_empty() {
+                "0 errors".into()
+            } else {
+                final_out.wgpu_errors.join(" | ")
+            },
+            bound: "0 validation/uncaptured errors".into(),
+        };
+        return Ok(FinalFrameEval {
+            image: None,
+            pixel_stats,
+            assertions: vec![err_check],
+            pick_probes: Vec::new(),
+        });
+    }
     let img = rgba_to_image(final_out.width, final_out.height, final_out.rgba.clone())?;
     let pixel_stats = compute_pixel_stats(&img);
     if step.capture {
         save_png(&out_dir.join(format!("{}.png", step.label)), &img)?;
     }
-
     let (assertions, pick_probes) = evaluate_step_assertions(
         &EvalContext {
             label: &step.label,
@@ -243,13 +315,12 @@ fn run_single_step(
         },
         &step.checks,
     );
-
-    let sidecar = build_sidecar(app, session, step, ppp, &final_out, pixel_stats, pick_probes, assertions);
-    let sidecar_text = serde_json::to_string_pretty(&sidecar)
-        .map_err(|e| format!("failed to serialize sidecar '{}': {e}", step.label))?;
-    fs::write(out_dir.join(format!("{}.json", step.label)), sidecar_text)
-        .map_err(|e| format!("failed to write sidecar '{}': {e}", step.label))?;
-    Ok((sidecar, step.capture.then_some(img)))
+    Ok(FinalFrameEval {
+        image: step.capture.then_some(img),
+        pixel_stats,
+        assertions,
+        pick_probes,
+    })
 }
 
 fn render_one_frame(
