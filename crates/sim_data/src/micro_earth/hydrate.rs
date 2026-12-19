@@ -3,21 +3,23 @@
 use bevy_ecs::prelude::{Entity, World};
 use glam::Vec3;
 use sim_core::{
-    AdminStatus, AstroNode, BodyKind, BodyTier, CohortGrid, CommodityId, CommodityTier,
-    CultureAffinityMatrix, CultureId, DepositState, HouseholdCashPools, KeplerianElements,
-    NodeDeposits, NodeEconomy, NodeEnvironment, NodeInfrastructure, NodeSociety, NodeSpatial,
-    OrganisationId, ResourceCategory, StockpileGrid, SurfaceDomain, SurfaceNodeId, TrialStage,
-    build_simulation_world, step_ephemeris, unit_pos_to_lat_lon_deg,
+    AdminStatus, AstroNode, BodyKind, BodyTier, CohortGrid, CultureAffinityMatrix, CultureId,
+    DepositState, HouseholdCashPools, KeplerianElements, NodeDeposits, NodeEconomy,
+    NodeEnvironment, NodeInfrastructure, NodeSociety, NodeSpatial, OrganisationId, StockpileGrid,
+    SurfaceDomain, SurfaceNodeId, build_simulation_world, step_ephemeris, unit_pos_to_lat_lon_deg,
 };
 use smallvec::{SmallVec, smallvec};
 
 use crate::balance::BalanceCatalog;
 use crate::earth_hydrate::build_utility_solver_config;
 use crate::earth_seed::DataError;
+use crate::logistics_seed::{hub_buffer_multiplier, seed_balanced_stockpiles};
 use crate::micro_earth::MicroEarthFixture;
 use crate::micro_earth::hydrate_entities::{
-    insert_logistics_graph, insert_utility_networks, spawn_asset_stacks, spawn_fleet_pools,
-    spawn_organisations_and_agents,
+    insert_utility_networks, spawn_asset_stacks, spawn_organisations_and_agents,
+};
+use crate::micro_earth::hydrate_logistics::{
+    classify_micro_hubs, insert_micro_logistics_graph, spawn_micro_fleet_pools,
 };
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
 use crate::solar_system::SUN_ID;
@@ -40,9 +42,26 @@ pub fn hydrate_micro_earth_world(
 
     let (node_entities, land_indices) = spawn_surface_nodes(&mut world, fixture)?;
     spawn_organisations_and_agents(&mut world, fixture, &land_indices)?;
-    spawn_asset_stacks(&mut world, fixture, catalog, &node_entities, &land_indices);
-    spawn_fleet_pools(&mut world);
-    insert_logistics_graph(&mut world, fixture, &land_indices);
+    let hub_tiers = classify_micro_hubs(fixture, &land_indices);
+    let fuel_gw_by_node =
+        spawn_asset_stacks(&mut world, fixture, catalog, &node_entities, &land_indices);
+    for (idx, &entity) in node_entities.iter().enumerate() {
+        let geo = fixture.earth_seed.records[idx];
+        let wrec = fixture.world_seed.records[idx];
+        if geo.substrate != SurfaceDomain::Lithic {
+            continue;
+        }
+        let hub_mult = hub_buffer_multiplier(hub_tiers[idx], catalog);
+        let fuel_gw = fuel_gw_by_node.get(&(idx as u32)).copied().unwrap_or([0.0; 4]);
+        if let Some(mut econ) = world.get_mut::<NodeEconomy>(entity) {
+            econ.local_logistics_throughput = (100.0 * hub_mult) as f32;
+            seed_balanced_stockpiles(
+                &mut econ, catalog, hub_mult, wrec.population, idx as u64, &fuel_gw,
+            );
+        }
+    }
+    spawn_micro_fleet_pools(&mut world);
+    insert_micro_logistics_graph(&mut world, fixture, catalog, &land_indices);
     insert_utility_networks(&mut world, fixture, &land_indices);
     Ok(world)
 }
@@ -135,7 +154,7 @@ fn spawn_one_surface_node(
     }
 
     let deposits = build_deposits(&wrec.deposit_grades, geo.substrate);
-    let stockpiles = build_initial_stockpiles(geo.substrate, fixture.stage);
+    let stockpiles = StockpileGrid::boxed_default();
     let cohort = if wrec.sovereign_country_idx == NO_SOVEREIGN_COUNTRY {
         CohortGrid::boxed_zero()
     } else {
@@ -202,26 +221,6 @@ fn spawn_one_surface_node(
         ))
         .id();
     Ok(entity)
-}
-
-fn build_initial_stockpiles(substrate: SurfaceDomain, stage: TrialStage) -> Box<StockpileGrid> {
-    let mut stockpiles = StockpileGrid::boxed_default();
-    if substrate == SurfaceDomain::Lithic {
-        for cat in ResourceCategory::ALL {
-            for tier in CommodityTier::ALL {
-                if !tier.is_enabled_in(stage) {
-                    continue;
-                }
-                let cell = stockpiles.get_mut(CommodityId::new(cat, tier));
-                cell.max_cap_kt = 10_000.0;
-                cell.target_buffer_kt = 5_000.0;
-                cell.current_kt = 5_000.0;
-                cell.potential_spot = 100.0;
-                cell.potential_pipeline = 100.0;
-            }
-        }
-    }
-    stockpiles
 }
 
 fn build_deposits(grades: &[f32; 9], substrate: SurfaceDomain) -> NodeDeposits {

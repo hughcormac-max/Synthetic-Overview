@@ -10,8 +10,8 @@ use glam::{DVec3, Vec3};
 use sim_core::{
     AssetPresetId, CohortGrid, CultureAffinityMatrix, DepositState, EARTH_RADIUS_KM,
     HouseholdCashPools, NodeDeposits, NodeEconomy, NodeEnvironment, NodeInfrastructure,
-    NodeSociety, NodeSpatial, OrganisationId, StockpileGrid, SurfaceDomain, SurfaceLogisticsGraph,
-    SurfaceNodeId, UtilityFuelSpec, UtilityPresetSpec, UtilitySolverConfig,
+    NodeSociety, NodeSpatial, OrganisationId, StockpileGrid, SurfaceDomain, SurfaceNodeId,
+    UtilityFuelSpec, UtilityPresetSpec, UtilitySolverConfig,
     build_node_spatial_neighbors, build_simulation_world, build_spherical_voronoi_neighbors,
     generate_fibonacci_lattice, step_ephemeris, unit_pos_to_lat_lon_deg,
 };
@@ -20,6 +20,9 @@ use smallvec::{SmallVec, smallvec};
 use crate::balance::{AssetPresetSpec, BalanceCatalog};
 use crate::chokepoints::resolve_chokepoints;
 use crate::earth_hydrate_assets::{build_utility_networks, hydrate_earth_asset_stacks};
+use crate::earth_hydrate_logistics::{
+    build_earth_logistics_graph, classify_earth_hubs, spawn_earth_fleet_pools,
+};
 use crate::earth_hydrate_orgs::spawn_country_orgs;
 use crate::earth_seed::{DataError, EarthSeed};
 use crate::solar_system::{EARTH_ID, first_pass_solar_system};
@@ -159,12 +162,15 @@ pub fn hydrate_earth_32k_world(
         250.0,
         |iso| iso_map.get(iso).copied(),
     )?;
-    world.insert_resource(SurfaceLogisticsGraph {
-        chokepoints,
-        ..Default::default()
-    });
 
-    hydrate_earth_asset_stacks(&mut world, bundle, catalog, &node_entities);
+    let hub_tiers = classify_earth_hubs(bundle, &lattice, &voronoi);
+    hydrate_earth_asset_stacks(&mut world, bundle, catalog, &voronoi, &hub_tiers, &node_entities);
+    spawn_earth_fleet_pools(&mut world, bundle, &country_home);
+    let logistics = build_earth_logistics_graph(
+        bundle, catalog, &lattice, &voronoi, &hub_tiers, chokepoints,
+    );
+    world.insert_resource(logistics);
+
     let networks = build_utility_networks(bundle, &lattice, &voronoi);
     world.insert_resource(networks);
     Ok(world)
