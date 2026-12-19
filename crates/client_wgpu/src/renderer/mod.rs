@@ -38,6 +38,8 @@ pub const ICON_KIND_PLANET: u32 = 1;
 pub const ICON_KIND_MOON: u32 = 2;
 pub const ICON_KIND_HOVER: u32 = 3;
 pub const ICON_KIND_SELECTED: u32 = 4;
+pub const ICON_KIND_CHOKEPOINT: u32 = 5;
+pub const ICON_KIND_STALLED_CARGO: u32 = 6;
 
 /// SDF icon flag indicating the currently focused `AstroNode`.
 pub const ICON_FLAG_FOCUSED: u32 = 1;

@@ -35,6 +35,8 @@ const TIME_PRESETS: [(&str, f64); 6] = [
 #[derive(Debug, Clone)]
 pub struct HudState {
     pub lens: TelemetryLens,
+    pub show_corridors: bool,
+    pub show_chokepoints: bool,
     pub focused_body: AstroNodeId,
     pub hovered: Option<PickTarget>,
     pub selected: Option<PickTarget>,
@@ -42,11 +44,13 @@ pub struct HudState {
 }
 
 /// User actions emitted by the HUD for `ClientApp` to apply cleanly.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct HudActions {
     pub toggle_pause: bool,
     pub set_time_scale: Option<f64>,
     pub set_lens: Option<TelemetryLens>,
+    pub toggle_corridors: bool,
+    pub toggle_chokepoints: bool,
     pub focus_body: Option<AstroNodeId>,
 }
 
@@ -54,10 +58,22 @@ impl HudState {
     pub fn new(focused_body: AstroNodeId) -> Self {
         Self {
             lens: TelemetryLens::BoneWhite,
+            show_corridors: true,
+            show_chokepoints: true,
             focused_body,
             hovered: None,
             selected: None,
             body_list_open: true,
+        }
+    }
+
+    /// Toggles Layer 2 corridor dot-chains and chokepoint/stalled-cargo icon overlays.
+    pub fn apply_overlay_toggles(&mut self, toggle_corridors: bool, toggle_chokepoints: bool) {
+        if toggle_corridors {
+            self.show_corridors = !self.show_corridors;
+        }
+        if toggle_chokepoints {
+            self.show_chokepoints = !self.show_chokepoints;
         }
     }
 
@@ -113,48 +129,40 @@ impl HudState {
     }
 
     fn draw_top_bar(&mut self, ui: &mut Ui, clock: SimClock, actions: &mut HudActions) {
-        let frame = Frame::new()
-            .fill(PANEL_BG)
-            .stroke(Stroke::new(1.0, HAIRLINE))
-            .inner_margin(Margin::symmetric(8, 4));
-
-        Panel::top("telemetry_top_bar")
-            .resizable(false)
-            .frame(frame)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let toggle_lbl = if self.body_list_open {
-                        "[-] BODIES"
-                    } else {
-                        "[+] BODIES"
-                    };
-                    if mono_button(ui, toggle_lbl, self.body_list_open) {
-                        self.body_list_open = !self.body_list_open;
+        let frame = Frame::new().fill(PANEL_BG).stroke(Stroke::new(1.0, HAIRLINE)).inner_margin(Margin::symmetric(8, 4));
+        Panel::top("telemetry_top_bar").resizable(false).frame(frame).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let toggle_lbl = if self.body_list_open { "[-] BODIES" } else { "[+] BODIES" };
+                if mono_button(ui, toggle_lbl, self.body_list_open) {
+                    self.body_list_open = !self.body_list_open;
+                }
+                ui.separator();
+                ui.label(mono_text(&format_sim_utc(clock.sim_time_sec), BONE_WHITE));
+                if mono_button(ui, if clock.paused { "PAUSED" } else { "LIVE" }, clock.paused) {
+                    actions.toggle_pause = true;
+                }
+                ui.separator();
+                for (label, scale) in TIME_PRESETS {
+                    let active = (clock.time_scale - scale).abs() <= scale * 1.0e-6;
+                    if mono_button(ui, label, active) {
+                        actions.set_time_scale = Some(scale);
                     }
-                    ui.separator();
-
-                    ui.label(mono_text(&format_sim_utc(clock.sim_time_sec), BONE_WHITE));
-                    let pause_lbl = if clock.paused { "PAUSED" } else { "LIVE" };
-                    if mono_button(ui, pause_lbl, clock.paused) {
-                        actions.toggle_pause = true;
+                }
+                ui.separator();
+                for (label, lens) in LENS_BUTTONS {
+                    if mono_button(ui, label, self.lens == lens) {
+                        actions.set_lens = Some(lens);
                     }
-                    ui.separator();
-
-                    for (label, scale) in TIME_PRESETS {
-                        let active = (clock.time_scale - scale).abs() <= scale * 1.0e-6;
-                        if mono_button(ui, label, active) {
-                            actions.set_time_scale = Some(scale);
-                        }
-                    }
-
-                    ui.separator();
-                    for (label, lens) in LENS_BUTTONS {
-                        if mono_button(ui, label, self.lens == lens) {
-                            actions.set_lens = Some(lens);
-                        }
-                    }
-                });
+                }
+                ui.separator();
+                if mono_button(ui, "CORR", self.show_corridors) {
+                    actions.toggle_corridors = true;
+                }
+                if mono_button(ui, "CHOKE", self.show_chokepoints) {
+                    actions.toggle_chokepoints = true;
+                }
             });
+        });
     }
 
     fn draw_body_list(&self, ui: &mut Ui, scene: &SceneState, actions: &mut HudActions) {

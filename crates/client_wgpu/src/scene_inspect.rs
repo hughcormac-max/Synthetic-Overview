@@ -7,6 +7,10 @@ use sim_core::{
 use sim_data::EARTH_ID;
 
 use crate::lenses::{CountryLabel, NOMINAL_SOLAR_CONSTANT_W_M2};
+use crate::logistics_fmt::{
+    format_chokepoint_line, format_corridor_counts_line, format_logistics_line,
+    format_stalled_cargo_line, format_stockpile_line,
+};
 use crate::picking::PickTarget;
 use crate::scene::SceneState;
 
@@ -62,6 +66,7 @@ fn inspect_surface_node(scene: &SceneState, id: SurfaceNodeId) -> Option<TargetT
     append_earth_seed_lines(scene, id, &mut lines);
     append_earth_socio_lines(scene, id, &mut lines);
     append_solar_and_utility_lines(scene, idx, id, unit_pos, &mut lines);
+    append_earth_logistics_lines(scene, id, &mut lines);
 
     Some(TargetTelemetry {
         title: format!(
@@ -160,6 +165,33 @@ fn append_solar_and_utility_lines(
             util.compute_fulfillment,
             util.dominant_comms_layer,
         ));
+    }
+}
+
+fn append_earth_logistics_lines(scene: &SceneState, id: SurfaceNodeId, lines: &mut Vec<String>) {
+    if id.body_id != EARTH_ID {
+        return;
+    }
+    let Some(snap) = scene.earth_telemetry.node_logistics.get(id.node_index as usize) else {
+        return;
+    };
+    if !snap.has_telemetry() {
+        return;
+    }
+    lines.push(format_logistics_line(
+        snap.local_logistics_throughput,
+        snap.life_support_fulfillment,
+        snap.consumer_fulfillment,
+    ));
+    lines.push(format_corridor_counts_line(snap.corridor_counts));
+    for cell in &snap.top_stockpiles {
+        lines.push(format_stockpile_line(cell));
+    }
+    if let Some((slug, status)) = &snap.chokepoint {
+        lines.push(format_chokepoint_line(slug, *status));
+    }
+    if snap.stalled_cargo_kt > 1.0e-6 {
+        lines.push(format_stalled_cargo_line(snap.stalled_cargo_kt));
     }
 }
 

@@ -122,7 +122,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Hover reticle: open 4-corner brackets.
         let brackets = sd_corner_brackets(p, r * 0.80, r * 0.34);
         coverage = 1.0 - smoothstep(stroke - 0.5, stroke + 0.55, brackets);
-    } else {
+    } else if (in.kind == 4u) {
         // Selected target bracket: crisp corner brackets + outer cardinal ticks + center square pip.
         let brackets = sd_corner_brackets(p, r * 0.84, r * 0.36);
         let q = abs(p);
@@ -132,6 +132,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let line_cov = 1.0 - smoothstep(0.75 - 0.5, 0.75 + 0.55, line_d);
         let pip_cov = 1.0 - smoothstep(-0.5, 0.55, sd_box(p, vec2<f32>(1.25, 1.25)));
         coverage = max(line_cov, pip_cov * 0.75);
+    } else if (in.kind == 5u) {
+        // Maritime chokepoint gate: crisp octagonal gate ring + centered horizontal bar.
+        let q = abs(p);
+        let oct_ring = abs(max(max(q.x, q.y), (q.x + q.y) * 0.70710678) - r * 0.64);
+        let gate_bar = sd_segment(p, vec2<f32>(-r * 0.36, 0.0), vec2<f32>(r * 0.36, 0.0));
+        let line_d = min(oct_ring, gate_bar);
+        coverage = 1.0 - smoothstep(stroke - 0.5, stroke + 0.55, line_d);
+    } else {
+        // Stalled cargo alert: warning diamond + inner upward chevron + alert pip.
+        let diamond = abs((abs(p.x) + abs(p.y)) * 0.70710678 - r * 0.68);
+        let qx = vec2<f32>(abs(p.x), p.y);
+        let chevron = sd_segment(qx, vec2<f32>(0.0, r * 0.24), vec2<f32>(r * 0.30, -r * 0.12));
+        let pip = length(p - vec2<f32>(0.0, -r * 0.34)) - 1.05;
+        let line_d = min(diamond, chevron);
+        let line_cov = 1.0 - smoothstep(stroke - 0.5, stroke + 0.55, line_d);
+        let pip_cov = 1.0 - smoothstep(-0.5, 0.65, pip);
+        coverage = max(line_cov, pip_cov);
     }
 
     let alpha = coverage * in.color.a;

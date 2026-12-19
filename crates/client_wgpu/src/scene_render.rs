@@ -3,6 +3,8 @@ use sim_core::{BodyKind, SurfaceNodeId, TelemetryLens};
 use sim_data::EARTH_ID;
 
 use crate::camera::RteCamera;
+pub use crate::corridors::OverlayVisibility;
+use crate::corridors::append_earth_logistics_overlays;
 pub use crate::lenses::BONE_WHITE_RGB;
 use crate::lenses::{BodySolarFrame, evaluate_node_lens_color};
 use crate::picking::PickTarget;
@@ -24,6 +26,7 @@ pub fn build_draw_lists(
     camera: &RteCamera,
     viewport_px: Vec2,
     lens: TelemetryLens,
+    overlays: OverlayVisibility,
     hovered: Option<PickTarget>,
     selected: Option<PickTarget>,
 ) -> FrameDrawLists {
@@ -64,6 +67,7 @@ pub fn build_draw_lists(
             viewport_px.y,
             half_tan,
             lens,
+            overlays,
         );
     }
 
@@ -89,6 +93,7 @@ fn append_body_passes(
     viewport_h: f32,
     half_tan: f64,
     lens: TelemetryLens,
+    overlays: OverlayVisibility,
 ) {
     let center_rte = camera.world_to_rte(snap.heliocentric_km);
     let dist_km = (snap.heliocentric_km - eye_km).length();
@@ -111,6 +116,19 @@ fn append_body_passes(
         [0.64, 0.66, 0.69, 0.32],
     );
     append_body_surface_nodes(scene, &mut lists.points, body, snap, solar_frame, eye_km, lens);
+    if body.node.id == EARTH_ID && snap.visible_lod_count > 0 {
+        append_earth_logistics_overlays(
+            &mut lists.points,
+            &mut lists.icons,
+            &scene.earth_telemetry.logistics,
+            &body.unit_positions,
+            snap.heliocentric_km,
+            body.node.radius_km,
+            snap.orientation,
+            eye_km,
+            overlays,
+        );
+    }
 
     // Pass 3: Central AstroNode SDF beacon pulled forward of body's own occlusion sphere.
     let pull_dir = center_rte.normalize_or_zero();
