@@ -216,11 +216,15 @@ fn apply_committed_flow(
     {
         let fuel_burned = mass_kt * cand.fuel_per_kt;
         let (fci, fti) = (fc.category.index(), fc.tier.index());
-        scratch.nodes[cand.origin_slot].stockpiles.cells[fci][fti].current_kt =
-            (scratch.nodes[cand.origin_slot].stockpiles.cells[fci][fti].current_kt - fuel_burned)
-                .max(0.0);
+        let cell = &mut scratch.nodes[cand.origin_slot].stockpiles.cells[fci][fti];
+        let before_f = cell.current_kt;
+        let after_f = (before_f - fuel_burned).max(0.0);
+        let actual_fuel = before_f - after_f;
+        cell.current_kt = after_f;
         scratch.nodes[cand.origin_slot].mark_dirty(fci, fti);
-        scratch.summary_acc.fuel_burned.add(fci, fti, fuel_burned);
+        if actual_fuel > 0.0 {
+            scratch.summary_acc.fuel_burned.add(fci, fti, actual_fuel);
+        }
     }
 
     scratch.summary_acc.add_dispatch(cand.mode, mass_kt);
