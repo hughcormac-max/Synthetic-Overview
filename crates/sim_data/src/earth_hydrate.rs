@@ -10,10 +10,11 @@ use glam::{DVec3, Vec3};
 use sim_core::{
     AssetPresetId, CohortGrid, ConstructionQueue, CultureAffinityMatrix, DepositState,
     EARTH_RADIUS_KM, HouseholdCashPools, NodeDeposits, NodeEconomy, NodeEnvironment,
-    NodeInfrastructure, NodeSociety, NodeSpatial, OrganisationId, StockpileGrid, SurfaceDomain,
-    SurfaceNodeId, UtilityFuelSpec, UtilityPresetSpec, UtilitySolverConfig,
-    build_node_spatial_neighbors, build_simulation_world, build_spherical_voronoi_neighbors,
-    generate_fibonacci_lattice, step_ephemeris, unit_pos_to_lat_lon_deg,
+    NodeInfrastructure, NodeSociety, NodeSpatial, OrganisationId, StockpileGrid,
+    SubOrgDivergenceState, SurfaceDomain, SurfaceNodeId, UtilityFuelSpec, UtilityPresetSpec,
+    UtilitySolverConfig, build_node_spatial_neighbors, build_simulation_world,
+    build_spherical_voronoi_neighbors, generate_fibonacci_lattice, rebuild_nation_org_rollups,
+    step_ephemeris, unit_pos_to_lat_lon_deg,
 };
 use smallvec::{SmallVec, smallvec};
 
@@ -29,7 +30,11 @@ use crate::earth_hydrate_orgs::{
 use crate::earth_seed::{DataError, EarthSeed};
 use crate::society_seed::compute_node_household_cash;
 use crate::solar_system::{EARTH_ID, first_pass_solar_system};
-use crate::solver_configs::{build_economy_solver_config, build_logistics_solver_config};
+use crate::solver_configs::{
+    build_default_operating_permits, build_economy_solver_config,
+    build_governance_solver_config, build_logistics_solver_config, build_macro_solver_config,
+    build_society_solver_config,
+};
 use crate::world_seed::{CountrySeedProfile, CountrySeedTable, EarthWorldSeed, NO_SOVEREIGN_COUNTRY};
 
 /// Paired Earth 32k geographic, socio-resource, and country-table seeds.
@@ -182,7 +187,19 @@ pub fn hydrate_earth_32k_world(
 
     let networks = build_utility_networks(bundle, &lattice, &voronoi);
     world.insert_resource(networks);
+    insert_slice3_resources(&mut world, catalog)?;
     Ok(world)
+}
+
+fn insert_slice3_resources(world: &mut World, catalog: &BalanceCatalog) -> Result<(), DataError> {
+    world.insert_resource(build_society_solver_config(catalog));
+    world.insert_resource(build_macro_solver_config(catalog));
+    world.insert_resource(build_governance_solver_config(catalog));
+    let permits = build_default_operating_permits(world);
+    world.insert_resource(permits);
+    world.insert_resource(SubOrgDivergenceState::default());
+    rebuild_nation_org_rollups(world)?;
+    Ok(())
 }
 
 fn spawn_earth_nodes(

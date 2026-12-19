@@ -6,8 +6,8 @@ use sim_core::{
     AdminStatus, AstroNode, BodyKind, BodyTier, CohortGrid, ConstructionQueue,
     CultureAffinityMatrix, CultureId, DepositState, HouseholdCashPools, KeplerianElements,
     NodeDeposits, NodeEconomy, NodeEnvironment, NodeInfrastructure, NodeSociety, NodeSpatial,
-    OrganisationId, StockpileGrid, SurfaceDomain, SurfaceNodeId, build_simulation_world,
-    step_ephemeris, unit_pos_to_lat_lon_deg,
+    OrganisationId, StockpileGrid, SubOrgDivergenceState, SurfaceDomain, SurfaceNodeId,
+    build_simulation_world, rebuild_nation_org_rollups, step_ephemeris, unit_pos_to_lat_lon_deg,
 };
 use smallvec::{SmallVec, smallvec};
 
@@ -25,7 +25,11 @@ use crate::micro_earth::hydrate_logistics::{
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
 use crate::society_seed::compute_node_household_cash;
 use crate::solar_system::SUN_ID;
-use crate::solver_configs::{build_economy_solver_config, build_logistics_solver_config};
+use crate::solver_configs::{
+    build_default_operating_permits, build_economy_solver_config,
+    build_governance_solver_config, build_logistics_solver_config, build_macro_solver_config,
+    build_society_solver_config,
+};
 use crate::world_seed::NO_SOVEREIGN_COUNTRY;
 
 /// Hydrates a complete deterministic `bevy_ecs::World` covering all `28` primitives,
@@ -69,6 +73,13 @@ pub fn hydrate_micro_earth_world(
     spawn_micro_fleet_pools(&mut world);
     insert_micro_logistics_graph(&mut world, fixture, catalog, &land_indices);
     insert_utility_networks(&mut world, fixture, &land_indices);
+    world.insert_resource(build_society_solver_config(catalog));
+    world.insert_resource(build_macro_solver_config(catalog));
+    world.insert_resource(build_governance_solver_config(catalog));
+    let permits = build_default_operating_permits(&mut world);
+    world.insert_resource(permits);
+    world.insert_resource(SubOrgDivergenceState::default());
+    rebuild_nation_org_rollups(&mut world)?;
     Ok(world)
 }
 

@@ -37,7 +37,11 @@ pub use solar_system::{
     JUPITER_ID, LUNA_ID, MARS_ID, MERCURY_ID, NEPTUNE_ID, PHOBOS_ID, SATURN_ID, SUN_ID, TITAN_ID,
     TITANIA_ID, TRITON_ID, URANUS_ID, VENUS_ID, first_pass_solar_system,
 };
-pub use solver_configs::{build_economy_solver_config, build_logistics_solver_config};
+pub use solver_configs::{
+    build_default_operating_permits, build_economy_solver_config,
+    build_governance_solver_config, build_logistics_solver_config, build_macro_solver_config,
+    build_society_solver_config,
+};
 pub use world_seed::{
     CountryProvenance, CountrySeedProfile, CountrySeedTable, DataProvenance,
     EARTH_WORLD_HEADER_BYTES, EARTH_WORLD_MAGIC, EARTH_WORLD_RECORD_BYTES, EARTH_WORLD_VERSION,

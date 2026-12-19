@@ -1,17 +1,27 @@
 //! Pure builders mapping a validated `BalanceCatalog` into `sim_core`
-//! `EconomySolverConfig` and `LogisticsSolverConfig` ECS resources.
+//! Slice 2 and Slice 3 solver configuration and default permit ECS resources.
 
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
 
+use bevy_ecs::prelude::World;
 use sim_core::{
-    AssetPresetId, COMMODITY_TIER_COUNT, ClassBCorridorKind, ClassCFleetKind,
-    EconomyPresetSpec, EconomyRecipeInput, EconomySolverConfig, LogisticsSolverConfig,
-    ModeTransportSpec, RESOURCE_CATEGORY_COUNT,
+    AssetOutput, AssetPresetId, AssetStack, COMMODITY_TIER_COUNT, ClassAArchetype,
+    ClassBCorridorKind, ClassCFleetKind, CommodityTier, EconomyPresetSpec, EconomyRecipeInput,
+    EconomySolverConfig, GovernanceSolverConfig, LogisticsSolverConfig, MacroPresetSpec,
+    MacroSolverConfig, ModeTransportSpec, NodeSociety, NodeSpatial, OperatingPermit,
+    OperatingPermitTable, OrganisationId, Qualification, RESOURCE_CATEGORY_COUNT,
+    SocietyLaborDemand, SocietyPresetSpec, SocietySolverConfig, SurfaceNodeId,
 };
 
-use crate::balance::{BalanceCatalog, CorridorBalance, FleetPoolBalance};
+use crate::balance::{
+    AssetPresetSpec, BalanceCatalog, CorridorBalance, FleetPoolBalance, LaborDemand,
+};
 use crate::micro_earth::MICRO_EARTH_BODY_ID;
 use crate::solar_system::EARTH_ID;
+
+const DAILY_WEAR_RATE: f64 = 0.0005;
+const BOOK_VALUE_PER_BUILD_CAP: f64 = 1_000.0;
 
 /// Builds a deterministic `EconomySolverConfig` resource from a validated `BalanceCatalog`.
 pub fn build_economy_solver_config(catalog: &BalanceCatalog) -> EconomySolverConfig {
@@ -55,8 +65,122 @@ pub fn build_economy_solver_config(catalog: &BalanceCatalog) -> EconomySolverCon
         terminal_buffer_multipliers: [tbm.regional, tbm.major, tbm.megaport],
         p_base: extract_p_base(catalog),
         presets,
-        daily_wear_rate: 0.0005,
+        daily_wear_rate: DAILY_WEAR_RATE,
     }
+}
+
+/// Builds a deterministic `SocietySolverConfig` deriving labor demand from `catalog.presets`.
+pub fn build_society_solver_config(catalog: &BalanceCatalog) -> SocietySolverConfig {
+    let presets = catalog
+        .presets
+        .iter()
+        .map(|p| {
+            let labor = p
+                .labor
+                .iter()
+                .map(|l| SocietyLaborDemand { qualification: l.qualification, count: l.count })
+                .collect();
+            (p.id, SocietyPresetSpec { preset_id: p.id, archetype: p.archetype, sector: p.sector, labor })
+        })
+        .collect();
+    SocietySolverConfig { presets, ..SocietySolverConfig::default() }
+}
+
+/// Builds a deterministic `MacroSolverConfig` with wages, maintenance, and book values
+/// calibrated coherently against `labor`, `build_cap_cost`, `DAILY_WEAR_RATE`, and `p_base`.
+pub fn build_macro_solver_config(catalog: &BalanceCatalog) -> MacroSolverConfig {
+    let presets = catalog
+        .presets
+        .iter()
+        .map(|p| {
+            let inputs = p
+                .inputs
+                .iter()
+                .map(|r| EconomyRecipeInput { commodity: r.commodity, rate_kt_day: r.rate_kt_day })
+                .collect();
+            let book_value_per_unit = p.build_cap_cost.max(1.0) * BOOK_VALUE_PER_BUILD_CAP;
+            let spec = MacroPresetSpec {
+                preset_id: p.id,
+                archetype: p.archetype,
+                output: p.output,
+                output_rate: p.output_rate,
+                inputs,
+                daily_wage_bill_per_unit: compute_daily_wage_bill(&p.labor),
+                daily_maintenance_per_unit: book_value_per_unit * DAILY_WEAR_RATE,
+                book_value_per_unit,
+            };
+            (p.id, spec)
+        })
+        .collect();
+    MacroSolverConfig {
+        stage: catalog.stage,
+        p_base: extract_p_base(catalog),
+        presets,
+        ..MacroSolverConfig::default()
+    }
+}
+
+/// Builds a deterministic `GovernanceSolverConfig` selecting the lowest-cost T1..T3 preset
+/// for each `ClassAArchetype` present in `catalog.presets`.
+pub fn build_governance_solver_config(catalog: &BalanceCatalog) -> GovernanceSolverConfig {
+    let mut candidate_presets: HashMap<ClassAArchetype, (AssetPresetId, f64)> = HashMap::new();
+    for p in &catalog.presets {
+        if is_t4_preset(p) {
+            continue;
+        }
+        let cost = p.build_cap_cost.max(1.0);
+        let replace = candidate_presets
+            .get(&p.archetype)
+            .is_none_or(|&(cur_id, cur_cost)| {
+                cost.total_cmp(&cur_cost).then_with(|| p.id.cmp(&cur_id)) == Ordering::Less
+            });
+        if replace {
+            candidate_presets.insert(p.archetype, (p.id, cost));
+        }
+    }
+    GovernanceSolverConfig { candidate_presets, ..GovernanceSolverConfig::default() }
+}
+
+/// Builds a clean baseline `OperatingPermitTable` granting `Open` permits for all
+/// foreign-owned `AssetStack` host/owner pairs present in `world`.
+pub fn build_default_operating_permits(world: &mut World) -> OperatingPermitTable {
+    let mut host_by_node: BTreeMap<SurfaceNodeId, OrganisationId> = BTreeMap::new();
+    for (spatial, soc) in world.query::<(&NodeSpatial, &NodeSociety)>().iter(world) {
+        if let Some(sov) = soc.sovereign_org_id {
+            host_by_node.insert(spatial.id, sov);
+        }
+    }
+    let mut permits: BTreeMap<(OrganisationId, OrganisationId), OperatingPermit> = BTreeMap::new();
+    for stack in world.query::<&AssetStack>().iter(world) {
+        if let Some(&host) = host_by_node.get(&stack.key.node_id)
+            && host != stack.key.owner_org_id
+        {
+            permits.entry((host, stack.key.owner_org_id)).or_insert(OperatingPermit::Open);
+        }
+    }
+    OperatingPermitTable { permits }
+}
+
+fn compute_daily_wage_bill(labor: &[LaborDemand]) -> f64 {
+    labor
+        .iter()
+        .map(|l| f64::from(l.count) * daily_wage_per_worker(l.qualification))
+        .sum()
+}
+
+const fn daily_wage_per_worker(qual: Qualification) -> f64 {
+    match qual {
+        Qualification::Unskilled => 0.0015,
+        Qualification::Operative => 0.0025,
+        Qualification::Technician => 0.0040,
+        Qualification::Specialist => 0.0060,
+        Qualification::Apex => 0.0100,
+    }
+}
+
+fn is_t4_preset(p: &AssetPresetSpec) -> bool {
+    matches!(p.output, AssetOutput::Stockpile(cid) if cid.tier == CommodityTier::T4)
+        || p.inputs.iter().any(|i| i.commodity.tier == CommodityTier::T4)
 }
 
 /// Builds a deterministic `LogisticsSolverConfig` resource from a validated `BalanceCatalog`.
