@@ -18,6 +18,7 @@ pub mod ephemeris;
 pub mod fibonacci;
 pub mod governance;
 pub mod logistics;
+pub mod logistics_solver;
 pub mod mesh;
 mod mesh_buckets;
 pub mod resources;
@@ -50,6 +51,11 @@ pub use governance::{
 pub use logistics::{
     CargoBatch, ChokepointInstance, ChokepointKind, ChokepointStatus, StalledCargoEntry,
     StalledCargoKey, SurfaceLogisticsGraph, TerminalTier, TransportCorridor, TransportMode,
+};
+pub use logistics_solver::{
+    ChokepointEventSummary, LogisticsSolverConfig, LogisticsStepSummary, ModeTransportSpec,
+    RoutedPath, rebuild_node_to_routes, route_corridor_astar, route_corridor_astar_on_graph,
+    set_chokepoint_status, step_daily_logistics,
 };
 pub use mesh::{
     build_node_spatial_neighbors, build_spherical_voronoi_neighbors, great_circle_distance_km,
