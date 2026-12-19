@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use client_wgpu::ClientApp;
+use client_wgpu::ui::UiWindowKind;
 use glam::Vec2;
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
@@ -140,7 +141,7 @@ fn evaluate_single_assertion(
             }
         }
         StepAssertion::ExpectOrgPanelOpen(expected) => {
-            let actual = ctx.app.hud.org_panel.open;
+            let actual = ctx.app.hud.is_window_open(UiWindowKind::Org);
             AssertionOutcome {
                 name: "org_panel_open".into(),
                 passed: actual == *expected,

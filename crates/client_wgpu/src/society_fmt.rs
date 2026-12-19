@@ -1,11 +1,14 @@
 //! Compact monotone text and ASCII bar formatters for `CohortGrid` breakdowns,
 //! wealth distributions, `100%` `PriorityWeights`, and `Organisation` telemetry.
 
-use sim_core::{OrganisationKind, PriorityWeights, SeatDomain, Sector, SelectorSource};
+#[cfg(test)]
+use sim_core::PriorityWeights;
+use sim_core::{OrganisationKind, SeatDomain, Sector, SelectorSource};
 
+#[cfg(test)]
+use crate::society_cache::MacroSummarySnapshot;
 use crate::society_cache::{
-    MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot, SeatInspectorSnapshot,
-    avg_five_bucket,
+    NodeCohortSnapshot, OrgInspectorSnapshot, SeatInspectorSnapshot, avg_five_bucket,
 };
 
 /// Renders a compact monotone ASCII bar (e.g. `[####--]`) for `ratio` in `0.0..=1.0`.
@@ -197,6 +200,7 @@ pub fn format_node_cohort_lines(snap: &NodeCohortSnapshot) -> Vec<String> {
 }
 
 /// Formats the 8 normalized `100%` `PriorityWeights` channels as aligned monotone ASCII bars.
+#[cfg(test)]
 pub fn format_priority_bar_lines(priorities: PriorityWeights, bar_width: usize) -> Vec<String> {
     let rows = [
         ("IND EXP ", priorities.industry_expansion),
@@ -281,6 +285,7 @@ pub fn format_seat_header_line(seat: &SeatInspectorSnapshot, is_proposer: bool) 
 }
 
 /// Formats the compact global macro telemetry readout (`CPI`, `r_base`, `UNEMP`).
+#[cfg(test)]
 pub fn format_macro_summary_line(summary: Option<MacroSummarySnapshot>) -> String {
     match summary {
         Some(m) => {
@@ -302,6 +307,7 @@ pub fn format_macro_summary_line(summary: Option<MacroSummarySnapshot>) -> Strin
 }
 
 /// Formats the occupant sub-line for a governance seat.
+#[cfg(test)]
 pub fn format_seat_occupant_line(seat: &SeatInspectorSnapshot) -> String {
     let short_name = truncate_ellipsis(&seat.agent_name, 26);
     match seat.agent_id {

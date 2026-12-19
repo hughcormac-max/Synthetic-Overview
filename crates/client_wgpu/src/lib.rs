@@ -13,7 +13,6 @@ pub mod lenses;
 pub mod logistics_cache;
 pub(crate) mod logistics_fmt;
 pub mod offscreen;
-pub mod org_panel;
 pub mod picking;
 pub mod radar;
 pub mod radar_hud;

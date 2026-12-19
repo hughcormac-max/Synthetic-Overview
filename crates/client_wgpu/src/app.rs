@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use glam::Vec2;
-use sim_core::{AstroNodeId, OrganisationId};
+use sim_core::{AstroNodeId, ChokepointId, OrganisationId, SurfaceNodeId};
 use sim_data::EARTH_ID;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -24,6 +24,8 @@ use crate::radar_picking::{
 };
 use crate::scene::SceneState;
 use crate::scene_render::{OverlayVisibility, build_draw_lists_with_radar};
+use crate::ui::org_win::OrgActiveSelection;
+use crate::ui::{UiAction, UiTarget, UiWindowKind};
 
 /// Top-level native client state uniting `sim_core` ECS world, RTE camera, picking, and HUD.
 #[derive(Debug)]
@@ -56,7 +58,7 @@ impl ClientApp {
             RteCamera::for_body(initial_focus, RteCamera::default_distance_for_radius(focus_radius));
         camera.focus_pos_km = focus_pos;
 
-        Self {
+        let mut app = Self {
             scene,
             camera,
             hud: HudState::new(initial_focus),
@@ -64,7 +66,9 @@ impl ClientApp {
             gpu: None,
             pointer: PointerController::default(),
             last_frame: Instant::now(),
-        }
+        };
+        app.sync_ui_telemetry();
+        app
     }
 
     fn current_viewport_px(&self) -> Vec2 {
@@ -225,6 +229,132 @@ impl ClientApp {
         if actions.align_north && self.radar.active {
             self.radar.trigger_align_north();
         }
+        let had_ui_actions = !actions.ui_actions.is_empty();
+        for ui_action in actions.ui_actions {
+            self.apply_ui_action(ui_action);
+        }
+        if had_ui_actions {
+            self.sync_ui_telemetry();
+        }
+    }
+
+    /// Refreshes watchlist defaults, on-demand open-window ECS caches, and rolling history.
+    pub fn sync_ui_telemetry(&mut self) {
+        self.hud.ui.watch.seed_defaults_if_needed(&self.scene);
+        self.hud.ui.sync_selection_links(self.hud.selected, &self.scene);
+        let targets = self.hud.ui.resolve_targets(self.hud.selected, &self.scene);
+        if self.hud.ui.window_mgr.is_open(UiWindowKind::Org)
+            && let Some(oid) = targets.org_id
+        {
+            self.scene.ensure_org_detail(oid);
+        }
+        if self.hud.ui.window_mgr.is_open(UiWindowKind::Econ) {
+            if let Some(nid) = targets.econ_node {
+                self.scene.ensure_node_economy_detail(nid);
+            }
+            if let Some(oid) = targets.econ_org {
+                self.scene.ensure_org_economy_summary(oid);
+            }
+        }
+        if self.hud.ui.window_mgr.is_open(UiWindowKind::Matrix)
+            && let Some(mt) = targets.matrix_target
+        {
+            self.scene.ensure_cohort_grid_detail(mt);
+        }
+        self.hud
+            .ui
+            .history
+            .sample_if_needed(&self.scene, targets.trends_org, targets.trends_node);
+    }
+
+    /// Focuses and selects a specific surface node, orienting 3D camera or recentering Radar.
+    pub fn focus_surface_node(&mut self, node_id: SurfaceNodeId) {
+        let Some(b_idx) = self.scene.index_of(node_id.body_id) else {
+            return;
+        };
+        let Some(&unit_local) = self.scene.bodies[b_idx]
+            .unit_positions
+            .get(node_id.node_index as usize)
+        else {
+            return;
+        };
+        self.hud.selected = Some(PickTarget::SurfaceNode(node_id));
+        self.focus_body(node_id.body_id, false);
+        if self.radar.active {
+            let radius_km = self.scene.bodies[b_idx].node.radius_km;
+            self.radar
+                .recenter_body(node_id.body_id, radius_km, Some(node_id.node_index), unit_local);
+        } else {
+            let dir = (self.scene.snapshots[b_idx].orientation * unit_local).normalize();
+            self.camera.yaw_rad = dir.y.atan2(dir.x);
+            self.camera.pitch_rad = dir.z.clamp(-0.98, 0.98).asin();
+        }
+    }
+
+    /// Focuses the camera toward an Earth chokepoint anchor and selects its resolved node.
+    pub fn focus_chokepoint(&mut self, id: ChokepointId) {
+        let Some(cp) = self
+            .scene
+            .earth_telemetry
+            .logistics
+            .chokepoints
+            .iter()
+            .find(|c| c.id == id)
+        else {
+            return;
+        };
+        let (unit_local, node_idx) = (cp.unit_pos, cp.resolved_edge.0);
+        let node_id = SurfaceNodeId {
+            body_id: EARTH_ID,
+            node_index: node_idx,
+        };
+        self.hud.selected = Some(PickTarget::SurfaceNode(node_id));
+        self.focus_body(EARTH_ID, false);
+        if let Some(b_idx) = self.scene.index_of(EARTH_ID) {
+            if self.radar.active {
+                let radius_km = self.scene.bodies[b_idx].node.radius_km;
+                self.radar
+                    .recenter_body(EARTH_ID, radius_km, Some(node_idx), unit_local);
+            } else {
+                let dir = (self.scene.snapshots[b_idx].orientation * unit_local).normalize();
+                self.camera.yaw_rad = dir.y.atan2(dir.x);
+                self.camera.pitch_rad = dir.z.clamp(-0.98, 0.98).asin();
+            }
+        }
+    }
+
+    fn apply_ui_action(&mut self, action: UiAction) {
+        match action {
+            UiAction::OpenWindow { kind, target, lock } => {
+                self.hud.ui.bind_open_window(kind, target, lock, &self.scene);
+            }
+            UiAction::ToggleWindow(kind) => self.hud.toggle_window(kind),
+            UiAction::SelectTarget(target) => self.apply_select_target(target),
+            UiAction::FocusCameraOnNode(nid) => self.focus_surface_node(nid),
+            UiAction::FocusCameraOnChokepoint(id) => self.focus_chokepoint(id),
+            UiAction::FocusCameraOnBody(bid) => {
+                self.focus_body(bid, true);
+                self.hud.selected = Some(PickTarget::AstroBeacon(bid));
+            }
+            UiAction::PinWatch(target) => self.hud.ui.watch.pin(target, &self.scene),
+            UiAction::UnpinWatch(target) => self.hud.ui.watch.unpin(target),
+            UiAction::ToggleWatchPin(target) => self.hud.ui.watch.toggle_pin(target, &self.scene),
+            UiAction::ResetWindowLayout => self.hud.ui.window_mgr.reset_layout(),
+        }
+    }
+
+    fn apply_select_target(&mut self, target: UiTarget) {
+        match target {
+            UiTarget::SurfaceNode(nid) => self.hud.selected = Some(PickTarget::SurfaceNode(nid)),
+            UiTarget::AstroBeacon(bid) => self.hud.selected = Some(PickTarget::AstroBeacon(bid)),
+            UiTarget::Chokepoint(id) => self.focus_chokepoint(id),
+            UiTarget::Organisation(oid) => {
+                self.hud.ui.org_win.active = Some(OrgActiveSelection::Org(oid));
+            }
+            UiTarget::Agent(aid) => {
+                self.hud.ui.org_win.active = Some(OrgActiveSelection::Agent(aid));
+            }
+        }
     }
 
     fn handle_key_event(&mut self, key_event: &KeyEvent) {
@@ -243,7 +373,26 @@ impl ClientApp {
             KeyCode::KeyL => self.toggle_lens(),
             KeyCode::KeyC => self.hud.apply_overlay_toggles(true, false),
             KeyCode::KeyK => self.hud.apply_overlay_toggles(false, true),
-            KeyCode::KeyO => self.hud.toggle_org_panel(),
+            KeyCode::KeyO => {
+                self.hud.toggle_window(UiWindowKind::Org);
+                self.sync_ui_telemetry();
+            }
+            KeyCode::KeyE => {
+                self.hud.toggle_window(UiWindowKind::Econ);
+                self.sync_ui_telemetry();
+            }
+            KeyCode::KeyM => {
+                self.hud.toggle_window(UiWindowKind::Matrix);
+                self.sync_ui_telemetry();
+            }
+            KeyCode::KeyT => {
+                self.hud.toggle_window(UiWindowKind::Trends);
+                self.sync_ui_telemetry();
+            }
+            KeyCode::KeyW => {
+                self.hud.toggle_window(UiWindowKind::Watch);
+                self.sync_ui_telemetry();
+            }
             KeyCode::KeyU => self.toggle_radar(),
             KeyCode::Escape if self.radar.active => self.exit_radar(),
             KeyCode::KeyN if self.radar.active => self.radar.trigger_align_north(),
@@ -269,11 +418,14 @@ impl ClientApp {
         self.focus_body(next_id, true);
     }
 
-    /// Updates `ORG` inspector visibility and optional selected organisation ID.
+    /// Updates `ORG` window visibility and optional selected organisation ID.
     pub fn set_org_panel_state(&mut self, open: bool, selected_org: Option<OrganisationId>) {
-        self.hud.org_panel.open = open;
+        self.hud.ui.window_mgr.set_open(UiWindowKind::Org, open);
         if let Some(org_id) = selected_org {
-            self.hud.org_panel.selected_org = Some(org_id);
+            self.hud.ui.org_win.active = Some(OrgActiveSelection::Org(org_id));
+        }
+        if open {
+            self.sync_ui_telemetry();
         }
     }
 
@@ -366,6 +518,7 @@ impl ClientApp {
         self.step_radar_with_viewport(dt_sec, viewport_px);
         self.scene
             .update_lod_counts_with_radar(&self.camera, viewport_px, Some(&self.radar));
+        self.sync_ui_telemetry();
 
         if pointer_over_ui {
             self.hud.hovered = None;

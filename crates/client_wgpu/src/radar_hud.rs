@@ -6,7 +6,7 @@ use egui::{Align2, Color32, CornerRadius, FontId, Id, LayerId, Order, Painter, P
 use glam::Vec2;
 use sim_core::unit_pos_to_lat_lon_deg;
 
-use crate::hud::{BONE_WHITE, DIM_SLATE, HAIRLINE, PANEL_BG};
+use crate::ui::theme::{BONE_WHITE, DIM_SLATE, HAIRLINE, PANEL_BG};
 use crate::radar::{
     CompassNorth, RadarScreenTransform, RadarViewState, radar_range_ring_radii_km,
 };

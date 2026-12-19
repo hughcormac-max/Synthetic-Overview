@@ -69,6 +69,7 @@ pub struct RadarPatch {
 }
 
 /// Optional declarative state patch applied at the start of a scenario step.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StatePatch {
     pub focus_body: Option<String>,
@@ -85,6 +86,22 @@ pub struct StatePatch {
     pub selected_node: Option<NodeSelector>,
     pub clear_selection: bool,
     pub radar: Option<RadarPatch>,
+    #[serde(default)]
+    pub open_windows: Option<Vec<String>>,
+    #[serde(default)]
+    pub select_agent_id: Option<u32>,
+    #[serde(default)]
+    pub select_frictional_suborg: bool,
+    #[serde(default)]
+    pub select_interlocking_agent: bool,
+    #[serde(default)]
+    pub reset_window_layout: bool,
+    #[serde(default)]
+    pub matrix_scope_org: Option<bool>,
+    #[serde(default)]
+    pub econ_scope_org: Option<bool>,
+    #[serde(default)]
+    pub trends_tab: Option<String>,
 }
 
 /// Scripted raw input event routed through BOTH `egui::RawInput` and `ClientApp`.

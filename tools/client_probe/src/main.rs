@@ -12,6 +12,7 @@ use client_probe::scenario::{
     ProbeTextureFormat, RadarPatch, ScenarioFile, ScenarioLens, ScenarioStep, StatePatch,
     StepAssertion, build_smoke_scenario,
 };
+use client_probe::scope_a_scenario::build_scope_a_scenario;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliLens {
@@ -109,6 +110,15 @@ enum Commands {
     /// Run the built-in canonical multi-view smoke suite.
     Smoke {
         #[arg(long, default_value = "target/captures/smoke")]
+        out_dir: PathBuf,
+        #[arg(long, default_value_t = false)]
+        software: bool,
+        #[arg(long, value_enum, default_value_t = CliFormat::Rgba8)]
+        format: CliFormat,
+    },
+    /// Run the built-in Scope A multi-window telemetry UI capture suite (1440x900 + 960x600).
+    ScopeA {
+        #[arg(long, default_value = "target/captures/scope_a")]
         out_dir: PathBuf,
         #[arg(long, default_value_t = false)]
         software: bool,
@@ -213,20 +223,15 @@ fn dispatch(command: Commands) -> Result<(), String> {
             format,
         } => {
             let sc = build_smoke_scenario(software, format.into());
-            let m = run_scenario(&sc, &out_dir, None)?;
-            println!(
-                "client_probe smoke complete: {}/{} steps passed in {:.1} ms",
-                m.steps
-                    .iter()
-                    .filter(|s| s.assertions.iter().all(|a| a.passed))
-                    .count(),
-                m.steps_executed,
-                m.elapsed_ms,
-            );
-            if !m.all_passed {
-                std::process::exit(1);
-            }
-            Ok(())
+            run_suite_scenario("smoke", &sc, &out_dir)
+        }
+        Commands::ScopeA {
+            out_dir,
+            software,
+            format,
+        } => {
+            let sc = build_scope_a_scenario(software, format.into());
+            run_suite_scenario("scope-a", &sc, &out_dir)
         }
         Commands::Diff {
             a,
@@ -237,6 +242,27 @@ fn dispatch(command: Commands) -> Result<(), String> {
             max_mae,
         } => run_diff(&a, &b, threshold, gain, diff_out.as_deref(), max_mae),
     }
+}
+
+fn run_suite_scenario(
+    suite_label: &str,
+    sc: &ScenarioFile,
+    out_dir: &std::path::Path,
+) -> Result<(), String> {
+    let m = run_scenario(sc, out_dir, None)?;
+    println!(
+        "client_probe {suite_label} complete: {}/{} steps passed in {:.1} ms",
+        m.steps
+            .iter()
+            .filter(|s| s.assertions.iter().all(|a| a.passed))
+            .count(),
+        m.steps_executed,
+        m.elapsed_ms,
+    );
+    if !m.all_passed {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
@@ -290,6 +316,7 @@ fn build_quick_capture(
                     instant_settle: true,
                     zoom_steps: None,
                 }),
+                ..Default::default()
             }),
             inputs: Vec::new(),
             capture: true,

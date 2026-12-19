@@ -8,3 +8,4 @@ pub mod input_bridge;
 pub mod pick_probe;
 pub mod runner;
 pub mod scenario;
+pub mod scope_a_scenario;

@@ -17,7 +17,6 @@ use winit::keyboard::KeyCode;
 
 use crate::app::ClientApp;
 use crate::lenses::EarthNodeMeta;
-use crate::org_panel::OrgPanelState;
 use crate::picking::PickTarget;
 use crate::scene::SceneState;
 use crate::scene_inspect::inspect_target;
@@ -135,16 +134,19 @@ fn make_org(
 
 #[test]
 fn org_button_and_key_o_toggle_org_panel_and_cycle_across_org_kinds() {
+    use crate::ui::UiWindowKind;
+    use crate::ui::org_win::{OrgActiveSelection, OrgFilterTab, OrgSortKey, filter_and_sort_orgs};
+
     let mut app = ClientApp::new();
-    assert!(!app.hud.org_panel.open);
+    assert!(!app.hud.is_window_open(UiWindowKind::Org));
 
     app.handle_key_code(KeyCode::KeyO);
-    assert!(app.hud.org_panel.open);
+    assert!(app.hud.is_window_open(UiWindowKind::Org));
     app.handle_key_code(KeyCode::KeyO);
-    assert!(!app.hud.org_panel.open);
+    assert!(!app.hud.is_window_open(UiWindowKind::Org));
 
     app.hud.toggle_org_panel();
-    assert!(app.hud.org_panel.open);
+    assert!(app.hud.is_window_open(UiWindowKind::Org));
 
     let orgs_raw = [
         make_org(1, Some(*b"DEU"), "Germany", OrganisationKind::NationState, Vec::new()),
@@ -171,27 +173,21 @@ fn org_button_and_key_o_toggle_org_panel_and_cycle_across_org_kinds() {
     assert_eq!(org_snaps.len(), 4);
     assert!(macro_snap.is_none());
 
+    let all_filtered = filter_and_sort_orgs(&org_snaps, OrgFilterTab::All, OrgSortKey::Name, "");
+    assert_eq!(all_filtered.len(), 4);
+    assert_eq!(filter_and_sort_orgs(&org_snaps, OrgFilterTab::SubOrg, OrgSortKey::Name, "").len(), 1);
+    assert_eq!(filter_and_sort_orgs(&org_snaps, OrgFilterTab::JointVenture, OrgSortKey::Name, "").len(), 1);
+
     let mut meta = vec![EarthNodeMeta::default(); 4];
     meta[2].sovereign_org_id = Some(OrganisationId(10));
-    let mut panel = OrgPanelState::default();
-    panel.toggle();
-
+    let mut scene = SceneState::new();
+    scene.earth_telemetry.node_meta = meta;
     let node2 = Some(PickTarget::SurfaceNode(SurfaceNodeId {
         body_id: EARTH_ID,
         node_index: 2,
     }));
-    let active = panel.resolve_active_index(&org_snaps, node2, &meta);
-    assert_eq!(active, Some(1));
-    assert_eq!(panel.selected_org, Some(OrganisationId(10)));
-
-    panel.cycle(&org_snaps, 1);
-    assert_eq!(panel.selected_org, Some(OrganisationId(20)));
-    assert_eq!(panel.resolve_active_index(&org_snaps, node2, &meta), Some(2));
-
-    panel.cycle(&org_snaps, 2);
-    assert_eq!(panel.selected_org, Some(OrganisationId(1)));
-    panel.cycle(&org_snaps, -1);
-    assert_eq!(panel.selected_org, Some(OrganisationId(30)));
+    app.hud.ui.sync_selection_links(node2, &scene);
+    assert_eq!(app.hud.ui.org_win.active, Some(OrgActiveSelection::Org(OrganisationId(10))));
 }
 
 #[test]
@@ -517,7 +513,7 @@ fn hydrated_scene_syncs_society_and_renders_org_panel_in_egui_without_panic() {
         let _ = hud.draw(ui, scene.clock(), 20_000.0, &scene);
     });
     output.textures_delta.clear();
-    assert!(hud.org_panel.selected_org.is_some());
+    assert!(hud.ui.org_win.active.is_some());
 
     scene.enable_default_daily_solvers_for_test();
     scene.set_time_scale(HOURLY_TICK_SEC).expect("valid hourly scale");

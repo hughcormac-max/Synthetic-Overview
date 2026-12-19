@@ -244,12 +244,16 @@ pub fn map_key(code: &str) -> Result<(egui::Key, KeyCode), String> {
         "ArrowLeft" => (egui::Key::ArrowLeft, KeyCode::ArrowLeft),
         "ArrowRight" => (egui::Key::ArrowRight, KeyCode::ArrowRight),
         "KeyC" | "C" => (egui::Key::C, KeyCode::KeyC),
+        "KeyE" | "E" => (egui::Key::E, KeyCode::KeyE),
         "KeyK" | "K" => (egui::Key::K, KeyCode::KeyK),
         "KeyL" | "L" => (egui::Key::L, KeyCode::KeyL),
+        "KeyM" | "M" => (egui::Key::M, KeyCode::KeyM),
         "KeyN" | "N" => (egui::Key::N, KeyCode::KeyN),
         "KeyO" | "O" => (egui::Key::O, KeyCode::KeyO),
         "KeyR" | "R" => (egui::Key::R, KeyCode::KeyR),
+        "KeyT" | "T" => (egui::Key::T, KeyCode::KeyT),
         "KeyU" | "U" => (egui::Key::U, KeyCode::KeyU),
+        "KeyW" | "W" => (egui::Key::W, KeyCode::KeyW),
         other => return Err(format!("unsupported key code '{other}'")),
     };
     Ok(pair)

@@ -8,11 +8,16 @@ use std::time::Instant;
 
 use client_wgpu::picking::PickTarget;
 use client_wgpu::radar_picking::nearest_surface_node;
+use client_wgpu::ui::UiWindowKind;
+use client_wgpu::ui::econ_win::EconScope;
+use client_wgpu::ui::matrix_win::MatrixScope;
+use client_wgpu::ui::org_win::OrgActiveSelection;
+use client_wgpu::ui::trends_win::TrendsTab;
 use client_wgpu::{ClientApp, DrawCounts, OffscreenConfig, OffscreenFrameOutput, OffscreenSession};
 use glam::{DVec3, Vec2};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
-use sim_core::{OrganisationId, SurfaceNodeId};
+use sim_core::{AgentId, DivergenceStatus, OrganisationId, OrganisationKind, SurfaceNodeId};
 
 use crate::assertions::{AssertionOutcome, BaselineConfig, EvalContext, evaluate_step_assertions, format_summary_line};
 use crate::image_checks::{PixelStats, compute_pixel_stats, rgba_to_image, save_png};
@@ -215,7 +220,7 @@ fn run_single_step(
         *sim_clock_time,
         step.capture || !step.checks.is_empty(),
     )?;
-    app.apply_hud_actions(final_out.actions);
+    app.apply_hud_actions(final_out.actions.clone());
 
     let img = rgba_to_image(final_out.width, final_out.height, final_out.rgba.clone())?;
     let pixel_stats = compute_pixel_stats(&img);
@@ -315,7 +320,7 @@ fn apply_state_patch(
         app.hud.show_chokepoints = v;
     }
     if let Some(v) = patch.body_list_open {
-        app.hud.body_list_open = v;
+        app.hud.ui.body_drawer_open = v;
     }
     if patch.clear_selection {
         app.hud.selected = None;
@@ -329,14 +334,101 @@ fn apply_state_patch(
         }));
     }
     if patch.org_panel_open.is_some() || patch.selected_org_id.is_some() {
-        let open = patch.org_panel_open.unwrap_or(app.hud.org_panel.open);
+        let open = patch
+            .org_panel_open
+            .unwrap_or_else(|| app.hud.is_window_open(UiWindowKind::Org));
         let org = patch.selected_org_id.map(OrganisationId);
         app.set_org_panel_state(open, org);
     }
+    apply_window_patch(app, patch)?;
     if let Some(ref radar_patch) = patch.radar {
         apply_radar_patch(app, radar_patch, viewport_px)?;
     }
+    app.sync_ui_telemetry();
     Ok(())
+}
+
+fn apply_window_patch(app: &mut ClientApp, patch: &StatePatch) -> Result<(), String> {
+    if let Some(ref list) = patch.open_windows {
+        for kind in UiWindowKind::ALL {
+            app.hud.ui.window_mgr.set_open(kind, false);
+        }
+        for name in list {
+            let kind = match name.trim().to_ascii_lowercase().as_str() {
+                "org" => UiWindowKind::Org,
+                "econ" => UiWindowKind::Econ,
+                "matrix" => UiWindowKind::Matrix,
+                "trends" => UiWindowKind::Trends,
+                "watch" => UiWindowKind::Watch,
+                other => return Err(format!("unknown window name '{other}'")),
+            };
+            app.hud.ui.window_mgr.set_open(kind, true);
+        }
+    }
+    if patch.select_frictional_suborg {
+        select_frictional_suborg(app);
+    }
+    if patch.select_interlocking_agent {
+        select_interlocking_agent(app);
+    }
+    if let Some(aid) = patch.select_agent_id {
+        app.hud.ui.org_win.active = Some(OrgActiveSelection::Agent(AgentId(aid)));
+    }
+    if let Some(org_scope) = patch.matrix_scope_org {
+        app.hud.ui.matrix.scope = if org_scope { MatrixScope::Org } else { MatrixScope::Node };
+    }
+    if let Some(org_scope) = patch.econ_scope_org {
+        app.hud.ui.econ.scope = if org_scope { EconScope::Org } else { EconScope::Node };
+    }
+    if let Some(ref tab) = patch.trends_tab {
+        app.hud.ui.trends.tab = match tab.trim().to_ascii_lowercase().as_str() {
+            "global" => TrendsTab::Global,
+            "org" => TrendsTab::Org,
+            "node" => TrendsTab::Node,
+            other => return Err(format!("unknown trends_tab '{other}'")),
+        };
+    }
+    if patch.reset_window_layout {
+        app.hud.ui.window_mgr.reset_layout();
+    }
+    Ok(())
+}
+
+fn select_frictional_suborg(app: &mut ClientApp) {
+    let orgs = &app.scene.earth_telemetry.orgs;
+    let chosen = orgs
+        .iter()
+        .find(|o| o.name == "SiliconForge Frontier AI")
+        .or_else(|| {
+            orgs.iter()
+                .filter(|o| {
+                    o.kind == OrganisationKind::SubOrg
+                        && o.divergence.is_some_and(|d| d.status == DivergenceStatus::Frictional)
+                })
+                .max_by(|a, b| {
+                    let sa = a.divergence.map_or(0.0, |d| d.divergence_score);
+                    let sb = b.divergence.map_or(0.0, |d| d.divergence_score);
+                    sa.total_cmp(&sb)
+                })
+        })
+        .or_else(|| orgs.iter().find(|o| o.kind == OrganisationKind::SubOrg));
+    if let Some(org) = chosen {
+        app.hud.ui.org_win.active = Some(OrgActiveSelection::Org(org.id));
+    }
+}
+
+fn select_interlocking_agent(app: &mut ClientApp) {
+    if let Some(agent) = app
+        .scene
+        .earth_telemetry
+        .agents
+        .iter()
+        .find(|a| a.seats.len() >= 2)
+        .or_else(|| app.scene.earth_telemetry.agents.first())
+    {
+        app.hud.ui.org_win.previous_org = agent.seats.first().map(|s| s.org_id);
+        app.hud.ui.org_win.active = Some(OrgActiveSelection::Agent(agent.id));
+    }
 }
 
 fn face_camera_toward_selector(app: &mut ClientApp, selector: &NodeSelector) -> Result<(), String> {
@@ -445,7 +537,7 @@ fn build_sidecar(
         lens: format!("{:?}", app.hud.lens),
         show_corridors: app.hud.show_corridors,
         show_chokepoints: app.hud.show_chokepoints,
-        org_panel_open: app.hud.org_panel.open,
+        org_panel_open: app.hud.is_window_open(UiWindowKind::Org),
         selected: app.hud.selected.map(|s| format!("{s:?}")),
         hovered: app.hud.hovered.map(|h| format!("{h:?}")),
         radar_active: app.radar.active,
