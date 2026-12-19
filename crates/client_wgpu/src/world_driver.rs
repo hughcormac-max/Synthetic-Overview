@@ -1,11 +1,13 @@
 use std::fmt;
 
 use sim_core::{
-    Agent, AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig, HOURLY_TICK_SEC,
-    LogisticsSolverConfig, NodeEconomy, NodeSociety, NodeSpatial, NodeUtilitySnapshot,
-    Organisation, SimClock, SimError, SurfaceLogisticsGraph, TrialStage, UtilitySolverConfig,
-    UtilityStepTelemetry, build_simulation_world, step_daily_economy, step_daily_logistics,
-    step_ephemeris, step_hourly_utilities,
+    Agent, AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig, GovernanceSolverConfig,
+    HOURLY_TICK_SEC, LogisticsSolverConfig, MacroSolverConfig, MacroStepSummary, NationOrgRollups,
+    NodeEconomy, NodeSociety, NodeSpatial, NodeUtilitySnapshot, Organisation, SimClock, SimError,
+    SocietySolverConfig, SurfaceLogisticsGraph, TrialStage, UtilitySolverConfig,
+    UtilityStepTelemetry, build_simulation_world, step_daily_economy, step_daily_governance,
+    step_daily_logistics, step_daily_macro, step_daily_society, step_ephemeris,
+    step_hourly_utilities,
 };
 use sim_data::{BalanceCatalog, EARTH_ID, Earth32kSeedBundle, hydrate_earth_32k_world};
 
@@ -13,7 +15,8 @@ use crate::logistics_cache::{
     LogisticsOverlayCache, NodeLogisticsSnapshot, sync_earth_logistics_from_iter,
 };
 use crate::society_cache::{
-    NodeCohortSnapshot, OrgInspectorSnapshot, sync_earth_society_from_iter,
+    MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot, SocietySolverResources,
+    sync_earth_society_from_iter,
 };
 
 /// Maximum hourly utility solver sub-steps executed during a single render frame.
@@ -56,6 +59,7 @@ enum WorldOp<'a> {
     ReadEarthSociety {
         node_cohorts: &'a mut Vec<NodeCohortSnapshot>,
         orgs: &'a mut Vec<OrgInspectorSnapshot>,
+        macro_summary: &'a mut Option<MacroSummarySnapshot>,
         populated: &'a mut bool,
     },
     #[cfg(test)]
@@ -81,6 +85,54 @@ impl fmt::Debug for SimWorldHandle {
             .field("has_utility_solver", &self.has_utility_solver)
             .finish_non_exhaustive()
     }
+}
+
+macro_rules! run_daily_solvers {
+    ($world:expr) => {
+        if $world.contains_resource::<EconomySolverConfig>() {
+            warn_on_err("step_daily_economy", step_daily_economy(&mut $world));
+        }
+        if $world.contains_resource::<LogisticsSolverConfig>() {
+            warn_on_err("step_daily_logistics", step_daily_logistics(&mut $world));
+        }
+        if $world.contains_resource::<SocietySolverConfig>() {
+            warn_on_err("step_daily_society", step_daily_society(&mut $world));
+        }
+        if $world.contains_resource::<MacroSolverConfig>() {
+            warn_on_err("step_daily_macro", step_daily_macro(&mut $world));
+        }
+        if $world.contains_resource::<GovernanceSolverConfig>() {
+            warn_on_err("step_daily_governance", step_daily_governance(&mut $world));
+        }
+    };
+}
+
+macro_rules! step_world_tick {
+    ($world:expr, $has_util:expr, $hourly:expr, $daily_hrs:expr, $dt:expr, $res:expr) => {{
+        let prev_sim = $world.resource::<SimClock>().sim_time_sec;
+        if let Err(err) = step_ephemeris(&mut $world, $dt) {
+            *$res = Err(err);
+            return;
+        }
+        if !$has_util {
+            *$res = Ok(StepCounts::default());
+            return;
+        }
+        let dt = ($world.resource::<SimClock>().sim_time_sec - prev_sim).max(0.0);
+        let sub_steps = advance_hourly_accumulator(&mut $hourly, dt);
+        let mut daily = 0_u32;
+        for _ in 0..sub_steps {
+            if let Err(err) = step_hourly_utilities(&mut $world) {
+                *$res = Err(err);
+                return;
+            }
+            if advance_daily_accumulator(&mut $daily_hrs, 1) > 0 {
+                run_daily_solvers!($world);
+                daily += 1;
+            }
+        }
+        *$res = Ok(StepCounts { hourly: sub_steps, daily });
+    }};
 }
 
 impl SimWorldHandle {
@@ -110,34 +162,14 @@ impl SimWorldHandle {
         let (mut hourly_accum_sec, mut hours_since_daily) = (0.0_f64, 0_u32);
         let driver: Box<dyn FnMut(WorldOp<'_>)> = Box::new(move |op| match op {
             WorldOp::Step { dt_sec, result } => {
-                let prev_sim = world.resource::<SimClock>().sim_time_sec;
-                if let Err(err) = step_ephemeris(&mut world, dt_sec) {
-                    *result = Err(err);
-                    return;
-                }
-                if !has_utility_solver {
-                    *result = Ok(StepCounts::default());
-                    return;
-                }
-                let dt = (world.resource::<SimClock>().sim_time_sec - prev_sim).max(0.0);
-                let sub_steps = advance_hourly_accumulator(&mut hourly_accum_sec, dt);
-                let mut daily = 0_u32;
-                for _ in 0..sub_steps {
-                    if let Err(err) = step_hourly_utilities(&mut world) {
-                        *result = Err(err);
-                        return;
-                    }
-                    if advance_daily_accumulator(&mut hours_since_daily, 1) > 0 {
-                        if world.contains_resource::<EconomySolverConfig>() {
-                            warn_on_err("step_daily_economy", step_daily_economy(&mut world));
-                        }
-                        if world.contains_resource::<LogisticsSolverConfig>() {
-                            warn_on_err("step_daily_logistics", step_daily_logistics(&mut world));
-                        }
-                        daily += 1;
-                    }
-                }
-                *result = Ok(StepCounts { hourly: sub_steps, daily });
+                step_world_tick!(
+                    world,
+                    has_utility_solver,
+                    hourly_accum_sec,
+                    hours_since_daily,
+                    dt_sec,
+                    result
+                );
             }
             WorldOp::ReadClock { out } => *out = *world.resource::<SimClock>(),
             WorldOp::TogglePause => world.resource_mut::<SimClock>().toggle_pause(),
@@ -168,16 +200,27 @@ impl SimWorldHandle {
                     node_snapshots,
                 );
             }
-            WorldOp::ReadEarthSociety { node_cohorts, orgs, populated } => {
+            WorldOp::ReadEarthSociety {
+                node_cohorts,
+                orgs,
+                macro_summary,
+                populated,
+            } => {
                 let mut q_nodes = world.query::<(&NodeSpatial, &NodeSociety, Option<&NodeEconomy>)>();
                 let mut q_orgs = world.query::<&Organisation>();
                 let mut q_agents = world.query::<&Agent>();
+                let resources = SocietySolverResources {
+                    nation_rollups: world.get_resource::<NationOrgRollups>(),
+                    macro_summary: world.get_resource::<MacroStepSummary>(),
+                };
                 *populated = sync_earth_society_from_iter(
                     q_nodes.iter(&world).map(|(s, soc, econ)| (s.id, soc, econ)),
                     q_orgs.iter(&world),
                     q_agents.iter(&world),
+                    resources,
                     node_cohorts,
                     orgs,
+                    macro_summary,
                 );
             }
             #[cfg(test)]
@@ -185,6 +228,9 @@ impl SimWorldHandle {
                 world.init_resource::<EconomySolverConfig>();
                 world.init_resource::<sim_core::ConstructionQueue>();
                 world.init_resource::<LogisticsSolverConfig>();
+                world.init_resource::<SocietySolverConfig>();
+                world.init_resource::<MacroSolverConfig>();
+                world.init_resource::<GovernanceSolverConfig>();
             }
         });
         Self::from_driver(driver, count, initial_epoch, has_utility_solver)
@@ -296,16 +342,18 @@ impl SimWorldHandle {
         populated
     }
 
-    /// Syncs Earth per-node `NodeCohortSnapshot`s and `OrgInspectorSnapshot`s from ECS state.
+    /// Syncs Earth `NodeCohortSnapshot`s, `OrgInspectorSnapshot`s, and `MacroSummarySnapshot`.
     pub fn read_earth_society_snapshots(
         &mut self,
         node_cohorts: &mut Vec<NodeCohortSnapshot>,
         orgs: &mut Vec<OrgInspectorSnapshot>,
+        macro_summary: &mut Option<MacroSummarySnapshot>,
     ) -> bool {
         let mut populated = false;
         (self.driver)(WorldOp::ReadEarthSociety {
             node_cohorts,
             orgs,
+            macro_summary,
             populated: &mut populated,
         });
         populated

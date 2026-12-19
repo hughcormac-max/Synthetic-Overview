@@ -4,7 +4,8 @@
 use sim_core::{OrganisationKind, PriorityWeights, SeatDomain, Sector, SelectorSource};
 
 use crate::society_cache::{
-    NodeCohortSnapshot, OrgInspectorSnapshot, SeatInspectorSnapshot, avg_five_bucket,
+    MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot, SeatInspectorSnapshot,
+    avg_five_bucket,
 };
 
 /// Renders a compact monotone ASCII bar (e.g. `[####--]`) for `ratio` in `0.0..=1.0`.
@@ -240,7 +241,7 @@ pub fn format_org_ledger_lines(org: &OrgInspectorSnapshot) -> [String; 3] {
         ),
         format!("CRED {:>10}", format_credits(org.ledger.credit_limit)),
         format!(
-            "REV  {:>10}  NET  {:>10}",
+            "REV  {:>10}  PROF {:>10}",
             format_credits(org.revenue),
             format_credits(org.net_profit),
         ),
@@ -265,6 +266,27 @@ pub fn format_seat_header_line(seat: &SeatInspectorSnapshot, is_proposer: bool) 
         pct,
         selector_source_tag(seat.selector_source),
     )
+}
+
+/// Formats the compact global macro telemetry readout (`CPI`, `r_base`, `UNEMP`).
+pub fn format_macro_summary_line(summary: Option<MacroSummarySnapshot>) -> String {
+    match summary {
+        Some(m) => {
+            let cpi = if m.cpi.is_finite() { m.cpi } else { 1.0 };
+            let r_base = if m.global_base_rate.is_finite() {
+                m.global_base_rate * 100.0
+            } else {
+                0.0
+            };
+            let unemp = if m.unemployment_rate.is_finite() {
+                m.unemployment_rate.clamp(0.0, 1.0) * 100.0
+            } else {
+                0.0
+            };
+            format!("CPI {cpi:.2}  r_base {r_base:.2}%  UNEMP {unemp:>4.1}%")
+        }
+        None => "CPI --    r_base --     UNEMP --".to_owned(),
+    }
 }
 
 /// Formats the occupant sub-line for a governance seat.
