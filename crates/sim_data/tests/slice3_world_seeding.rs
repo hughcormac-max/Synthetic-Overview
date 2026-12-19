@@ -5,9 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use sim_core::{
-    Agent, AgentId, AssetStack, CohortAxis, CommodityId, CommodityTier, NodeEconomy, NodeSociety,
-    Organisation, OrganisationId, OrganisationKind, ResourceCategory, ScalarFleetPool,
-    SelectorSource, TrialStage, compute_world_state_hash,
+    Agent, AgentId, AssetStack, CohortAxis, CohortGrid, CommodityId, CommodityTier,
+    GovernanceSolverConfig, MacroSolverConfig, NationOrgRollups, NodeEconomy, NodeSociety,
+    OperatingPermitTable, Organisation, OrganisationId, OrganisationKind, ResourceCategory,
+    ScalarFleetPool, SelectorSource, SocietySolverConfig, SubOrgDivergenceState, TrialStage,
+    compute_world_state_hash, step_daily_governance, step_daily_macro, step_daily_society,
 };
 use sim_data::{
     BalanceCatalog, build_and_hydrate_micro_earth, hydrate_earth_32k_world, load_earth_32k_bundle,
@@ -216,4 +218,110 @@ fn earth_32k_slice3_society_seeding_invariants() {
         "earth32k stats: agents={agent_count} interlocking={} non_state_stacks={} non_state_fleets={} median_price_ratio={median:.4}",
         stats.interlocking_agents, stats.non_state_stacks, stats.non_state_fleets
     );
+}
+
+fn assert_slice3_resources_present(
+    world: &bevy_ecs::prelude::World,
+    catalog: &BalanceCatalog,
+    label: &str,
+) {
+    let soc_cfg = world.get_resource::<SocietySolverConfig>().unwrap_or_else(|| panic!("{label}: missing SocietySolverConfig"));
+    let mac_cfg = world.get_resource::<MacroSolverConfig>().unwrap_or_else(|| panic!("{label}: missing MacroSolverConfig"));
+    let gov_cfg = world.get_resource::<GovernanceSolverConfig>().unwrap_or_else(|| panic!("{label}: missing GovernanceSolverConfig"));
+    assert!(world.contains_resource::<OperatingPermitTable>(), "{label}: missing OperatingPermitTable");
+    assert!(world.contains_resource::<SubOrgDivergenceState>(), "{label}: missing SubOrgDivergenceState");
+    assert!(world.contains_resource::<NationOrgRollups>(), "{label}: missing NationOrgRollups");
+    assert_eq!(soc_cfg.presets.len(), catalog.presets.len(), "{label}: society presets mismatch");
+    assert_eq!(mac_cfg.presets.len(), catalog.presets.len(), "{label}: macro presets mismatch");
+    assert_eq!(gov_cfg.candidate_presets.len(), 21, "{label}: expected 21 governance candidate archetypes");
+}
+
+fn assert_post_step_invariants(world: &mut bevy_ecs::prelude::World, label: &str) {
+    let mut expected_rollups: HashMap<OrganisationId, Box<CohortGrid>> = HashMap::new();
+    for (econ, soc) in world.query::<(&NodeEconomy, &NodeSociety)>().iter(world) {
+        soc.cohort.validate_invariants().unwrap_or_else(|e| panic!("{label}: cohort invariant violation: {e}"));
+        for &c in &econ.household_cash.by_wealth_bucket {
+            assert!(c.is_finite() && c >= 0.0, "{label}: invalid household cash {c}");
+        }
+        if soc.cohort.total_headcount() > 0
+            && let Some(oid) = soc.sovereign_org_id
+        {
+            expected_rollups.entry(oid).or_insert_with(CohortGrid::boxed_zero).add_assign_exact(&soc.cohort);
+        }
+    }
+
+    let rollups = world.resource::<NationOrgRollups>();
+    assert_eq!(rollups.by_org.len(), expected_rollups.len(), "{label}: rollup org count mismatch");
+    for (oid, expected) in &expected_rollups {
+        let actual = rollups.by_org.get(oid).unwrap_or_else(|| panic!("{label}: missing rollup for {oid:?}"));
+        assert_eq!(actual.cells, expected.cells, "{label}: cohort rollup drift for {oid:?}");
+    }
+
+    for org in world.query::<&Organisation>().iter(world) {
+        org.priorities.validate_normalized().unwrap_or_else(|e| panic!("{label}: org {} priorities invalid: {e}", org.name));
+        assert!(org.ledger.cash_balance.is_finite(), "{label}: org {} non-finite cash", org.name);
+        assert!(org.ledger.debt_balance.is_finite() && org.ledger.debt_balance >= 0.0, "{label}: org {} invalid debt", org.name);
+        assert!(org.ledger.credit_limit.is_finite() && org.ledger.credit_limit >= 0.0, "{label}: org {} invalid credit_limit", org.name);
+    }
+    for agent in world.query::<&Agent>().iter(world) {
+        assert!(agent.ledger.cash_balance.is_finite(), "{label}: agent {} non-finite cash", agent.name);
+        assert!(agent.ledger.debt_balance.is_finite() && agent.ledger.debt_balance >= 0.0, "{label}: agent {} invalid debt", agent.name);
+        assert!(agent.ledger.credit_limit.is_finite() && agent.ledger.credit_limit >= 0.0, "{label}: agent {} invalid credit_limit", agent.name);
+    }
+}
+
+fn step_slice3_days(world: &mut bevy_ecs::prelude::World, days: u32, label: &str) -> (f64, f64, f64) {
+    let mut last_cpi = 0.0;
+    let mut last_r = 0.0;
+    let mut last_unemp = 0.0;
+    for d in 0..days {
+        let soc = step_daily_society(world).unwrap_or_else(|e| panic!("{label} day {d} society: {e}"));
+        let mac = step_daily_macro(world).unwrap_or_else(|e| panic!("{label} day {d} macro: {e}"));
+        let _gov = step_daily_governance(world).unwrap_or_else(|e| panic!("{label} day {d} governance: {e}"));
+        assert!(soc.total_population > 0, "{label} day {d}: zero population");
+        assert!(mac.cpi.is_finite() && mac.cpi > 0.0, "{label} day {d}: invalid CPI {}", mac.cpi);
+        assert!(mac.global_base_rate.is_finite() && mac.global_base_rate > 0.0, "{label} day {d}: invalid r_base");
+        last_cpi = mac.cpi;
+        last_r = mac.global_base_rate;
+        last_unemp = mac.unemployment_rate;
+    }
+    (last_cpi, last_r, last_unemp)
+}
+
+#[test]
+fn micro_earth_slice3_solver_stepping_1d_and_30d() {
+    let catalog = BalanceCatalog::load_embedded(TrialStage::Trial1a).expect("load catalog");
+    let (_, mut world) = build_and_hydrate_micro_earth(TrialStage::Trial1a).expect("hydrate");
+    assert_slice3_resources_present(&world, &catalog, "micro-init");
+    assert_post_step_invariants(&mut world, "micro-init");
+
+    let (cpi_1d, r_1d, u_1d) = step_slice3_days(&mut world, 1, "micro-1d");
+    assert_post_step_invariants(&mut world, "micro-1d");
+    println!("micro 1d: cpi={cpi_1d:.4} r_base={r_1d:.4} unemp={u_1d:.4}");
+
+    let (cpi_30d, r_30d, u_30d) = step_slice3_days(&mut world, 29, "micro-30d");
+    assert_post_step_invariants(&mut world, "micro-30d");
+    println!("micro 30d: cpi={cpi_30d:.4} r_base={r_30d:.4} unemp={u_30d:.4}");
+
+    assert!((0.25..=4.0).contains(&cpi_30d), "micro 30d cpi out of bounds: {cpi_30d}");
+}
+
+#[test]
+fn earth_32k_slice3_solver_stepping_1d() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/seeds");
+    let bundle = load_earth_32k_bundle(
+        &base.join("earth_32000.soseed"),
+        &base.join("earth_32000_trial1.soworld"),
+        &base.join("earth_countries.ron"),
+    )
+    .expect("load real Earth-32k bundle");
+    let catalog = BalanceCatalog::load_embedded(TrialStage::Trial1a).expect("load catalog");
+    let mut world = hydrate_earth_32k_world(&bundle, &catalog).expect("hydrate real Earth-32k");
+    assert_slice3_resources_present(&world, &catalog, "earth32k-init");
+    assert_post_step_invariants(&mut world, "earth32k-init");
+
+    let (cpi_1d, r_1d, u_1d) = step_slice3_days(&mut world, 1, "earth32k-1d");
+    assert_post_step_invariants(&mut world, "earth32k-1d");
+    println!("earth32k 1d: cpi={cpi_1d:.4} r_base={r_1d:.4} unemp={u_1d:.4}");
+    assert!((0.25..=4.0).contains(&cpi_1d), "earth32k 1d cpi out of bounds: {cpi_1d}");
 }
