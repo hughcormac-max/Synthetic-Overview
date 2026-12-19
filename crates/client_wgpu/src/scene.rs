@@ -1,15 +1,16 @@
 use std::collections::HashMap;
-use std::path::Path;
 
 use glam::{DQuat, DVec3, Vec2};
-use sim_core::{
-    AstroNode, AstroNodeId, BodyKind, SimClock, SimError, compute_progressive_lod_order,
-    generate_fibonacci_lattice, sample_orbit_uniform_arclength,
-};
-use sim_data::{EARTH_ID, EarthSeed, first_pass_solar_system};
+use sim_core::{AstroNode, AstroNodeId, BodyKind, SimClock, SimError, body_orientation};
+use sim_data::{Earth32kSeedBundle, EarthSeed, SUN_ID, first_pass_solar_system};
 
 use crate::camera::{DEFAULT_MIN_SPACING_PX, RteCamera, compute_surface_lod_count};
-use crate::picking::{PickBodyRef, body_orientation};
+use crate::lenses::{BodySolarFrame, EarthTelemetryCache, compute_body_solar_frame};
+use crate::picking::PickBodyRef;
+use crate::scene_load::{
+    build_body_tables, build_fallback_earth_telemetry, build_hydrated_earth_telemetry,
+    load_earth_32k_bundle_if_present, load_earth_seed_if_present,
+};
 use crate::spatial_grid::BodySpatialGrid;
 use crate::world_driver::SimWorldHandle;
 
@@ -36,7 +37,7 @@ pub struct BodySnapshot {
     pub visible_lod_count: u32,
 }
 
-/// Owns the live `sim_core` ECS world, precomputed body point caches, and optional `EarthSeed`.
+/// Owns the live `sim_core` ECS world, precomputed body point caches, and cached Earth telemetry.
 #[derive(Debug)]
 pub struct SceneState {
     world: SimWorldHandle,
@@ -44,35 +45,30 @@ pub struct SceneState {
     pub snapshots: Vec<BodySnapshot>,
     pub id_to_index: HashMap<AstroNodeId, usize>,
     pub earth_seed: Option<EarthSeed>,
+    pub earth_telemetry: EarthTelemetryCache,
+    utility_sync_epoch: u64,
 }
 
 impl SceneState {
-    /// Builds the Solar System ECS world, progressive LOD caches, and loads `earth_32000.soseed` if present.
+    /// Builds the Solar System ECS world, hydrating Earth 32k if `.soseed` + `.soworld` +
+    /// `earth_countries.ron` are all present, or falling back gracefully to `EarthSeed`-only.
     pub fn new() -> Self {
+        let bundle = load_earth_32k_bundle_if_present();
+        Self::from_earth_bundle(bundle.as_ref())
+    }
+
+    /// Builds `SceneState` from an optional preloaded `Earth32kSeedBundle`.
+    pub fn from_earth_bundle(bundle: Option<&Earth32kSeedBundle>) -> Self {
         let catalog = first_pass_solar_system();
-        let earth_seed = load_earth_seed_if_present();
-
-        let mut bodies = Vec::with_capacity(catalog.len());
-        let mut snapshots = Vec::with_capacity(catalog.len());
-        let mut id_to_index = HashMap::with_capacity(catalog.len());
-
-        for (idx, node) in catalog.iter().enumerate() {
-            id_to_index.insert(node.id, idx);
-            bodies.push(build_body_cache(node, earth_seed.as_ref()));
-            snapshots.push(BodySnapshot {
-                id: node.id,
-                heliocentric_km: DVec3::ZERO,
-                velocity_km_s: DVec3::ZERO,
-                spin_angle_rad: 0.0,
-                orientation: body_orientation(node.axial_tilt_rad, 0.0),
-                visible_lod_count: 0,
-            });
-        }
-
-        let mut world = SimWorldHandle::new(catalog);
-        if let Err(err) = world.step(0.0) {
-            log::warn!("Initial step_ephemeris failed: {err}");
-        }
+        let earth_seed = bundle
+            .map(|b| b.earth_seed.clone())
+            .or_else(load_earth_seed_if_present);
+        let (bodies, snapshots, id_to_index) = build_body_tables(&catalog, earth_seed.as_ref());
+        let world = SimWorldHandle::new_with_earth_bundle(catalog, bundle);
+        let earth_telemetry = match bundle {
+            Some(b) => build_hydrated_earth_telemetry(b, world.has_utility_solver()),
+            None => build_fallback_earth_telemetry(earth_seed.as_ref()),
+        };
 
         let mut state = Self {
             world,
@@ -80,21 +76,30 @@ impl SceneState {
             snapshots,
             id_to_index,
             earth_seed,
+            earth_telemetry,
+            utility_sync_epoch: 0,
         };
         state.sync_snapshots_from_world();
+        state.sync_utility_telemetry_if_needed();
         state
     }
 
-    /// Advances `SimClock` and updates all body ephemeris positions.
+    /// Advances `SimClock`, body ephemeris positions, and capped hourly utility sub-steps.
     pub fn step(&mut self, real_dt_sec: f64) {
         if let Err(err) = self.world.step(real_dt_sec) {
-            log::warn!("step_ephemeris error: {err}");
+            log::warn!("simulation step error: {err}");
         }
         self.sync_snapshots_from_world();
+        self.sync_utility_telemetry_if_needed();
     }
 
     pub fn clock(&self) -> SimClock {
         self.world.clock()
+    }
+
+    #[cfg(test)]
+    pub fn utility_step_epoch(&self) -> u64 {
+        self.world.utility_step_epoch()
     }
 
     pub fn toggle_pause(&mut self) {
@@ -107,6 +112,34 @@ impl SceneState {
 
     pub fn index_of(&self, id: AstroNodeId) -> Option<usize> {
         self.id_to_index.get(&id).copied()
+    }
+
+    pub fn sun_pos_km(&self) -> DVec3 {
+        self.index_of(SUN_ID)
+            .map_or(DVec3::ZERO, |idx| self.snapshots[idx].heliocentric_km)
+    }
+
+    /// Computes live body-local solar vector, distance in AU, and parent eclipse factor.
+    pub fn body_solar_frame(&self, body_idx: usize) -> BodySolarFrame {
+        let body = &self.bodies[body_idx].node;
+        let snap = &self.snapshots[body_idx];
+        let parent_occluder = body
+            .parent_id
+            .and_then(|pid| self.index_of(pid))
+            .filter(|&pidx| self.bodies[pidx].node.kind != BodyKind::Star)
+            .map(|pidx| {
+                (
+                    self.snapshots[pidx].heliocentric_km,
+                    self.bodies[pidx].node.radius_km,
+                )
+            });
+        compute_body_solar_frame(
+            body.kind,
+            snap.heliocentric_km,
+            snap.orientation,
+            self.sun_pos_km(),
+            parent_occluder,
+        )
     }
 
     pub fn body_pos_and_radius(&self, id: AstroNodeId) -> Option<(DVec3, f64)> {
@@ -161,87 +194,17 @@ impl SceneState {
             }
         }
     }
-}
 
-fn build_body_cache(node: &AstroNode, earth_seed: Option<&EarthSeed>) -> BodyCache {
-    let unit_positions = generate_fibonacci_lattice(node.node_count);
-    let lod_order = compute_progressive_lod_order(&unit_positions);
-    let spatial_grid = BodySpatialGrid::from_lod_order(&unit_positions, &lod_order);
-
-    let default_f32 = rgb_u8_to_f32(node.default_rgb);
-    let use_earth_seed =
-        node.id == EARTH_ID && earth_seed.is_some_and(|seed| seed.node_count == node.node_count);
-
-    let mut lod_unit_positions = Vec::with_capacity(lod_order.len());
-    let mut lod_node_indices = Vec::with_capacity(lod_order.len());
-    let mut lod_geo_rgb = Vec::with_capacity(lod_order.len());
-
-    for &node_index in &lod_order {
-        let Some(&u) = unit_positions.get(node_index as usize) else {
-            continue;
-        };
-        lod_unit_positions.push(u);
-        lod_node_indices.push(node_index);
-
-        let rgb = if use_earth_seed
-            && let Some(rec) = earth_seed.and_then(|s| s.records.get(node_index as usize))
+    fn sync_utility_telemetry_if_needed(&mut self) {
+        let epoch = self.world.utility_step_epoch();
+        if epoch == self.utility_sync_epoch {
+            return;
+        }
+        if self
+            .world
+            .read_earth_utility_snapshots(&mut self.earth_telemetry.utility_snapshots)
         {
-            rgb_u8_to_f32(rec.geo_rgb)
-        } else {
-            default_f32
-        };
-        lod_geo_rgb.push(rgb);
-    }
-
-    let orbit_points_rel_km = match &node.orbit {
-        Some(orbit) => {
-            let dot_count = if node.kind == BodyKind::Moon { 96 } else { 240 };
-            sample_orbit_uniform_arclength(orbit, dot_count).unwrap_or_default()
-        }
-        None => Vec::new(),
-    };
-
-    BodyCache {
-        node: node.clone(),
-        unit_positions,
-        lod_unit_positions,
-        lod_node_indices,
-        lod_geo_rgb,
-        spatial_grid,
-        orbit_points_rel_km,
-    }
-}
-
-fn load_earth_seed_if_present() -> Option<EarthSeed> {
-    const CANDIDATE_PATHS: [&str; 2] = [
-        "assets/seeds/earth_32000.soseed",
-        "../../assets/seeds/earth_32000.soseed",
-    ];
-    for raw in CANDIDATE_PATHS {
-        let path = Path::new(raw);
-        if path.exists() {
-            match EarthSeed::read_from_path(path) {
-                Ok(seed) => {
-                    log::info!(
-                        "Loaded EarthSeed ({} nodes) from {}",
-                        seed.node_count,
-                        path.display()
-                    );
-                    return Some(seed);
-                }
-                Err(err) => {
-                    log::warn!("Failed to read EarthSeed at {}: {err}", path.display());
-                }
-            }
+            self.utility_sync_epoch = epoch;
         }
     }
-    None
-}
-
-fn rgb_u8_to_f32(rgb: [u8; 3]) -> [f32; 3] {
-    [
-        f32::from(rgb[0]) / 255.0,
-        f32::from(rgb[1]) / 255.0,
-        f32::from(rgb[2]) / 255.0,
-    ]
 }

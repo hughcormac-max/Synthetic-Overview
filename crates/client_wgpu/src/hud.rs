@@ -7,6 +7,7 @@ use egui::{
 };
 use sim_core::{AstroNodeId, BodyKind, SimClock, TelemetryLens};
 
+use crate::lenses::LENS_BUTTONS;
 use crate::picking::PickTarget;
 use crate::scene::SceneState;
 use crate::scene_inspect::{TargetTelemetry, inspect_target};
@@ -147,12 +148,10 @@ impl HudState {
                     }
 
                     ui.separator();
-                    let bone_active = self.lens == TelemetryLens::BoneWhite;
-                    if mono_button(ui, "BONE WHITE", bone_active) {
-                        actions.set_lens = Some(TelemetryLens::BoneWhite);
-                    }
-                    if mono_button(ui, "GEOGRAPHY", !bone_active) {
-                        actions.set_lens = Some(TelemetryLens::Geography);
+                    for (label, lens) in LENS_BUTTONS {
+                        if mono_button(ui, label, self.lens == lens) {
+                            actions.set_lens = Some(lens);
+                        }
                     }
                 });
             });
@@ -214,8 +213,8 @@ impl HudState {
             .anchor(Align2::RIGHT_BOTTOM, [-12.0, -12.0])
             .show(ui.ctx(), |ui| {
                 frame.show(ui, |ui| {
-                    ui.set_min_width(240.0);
-                    ui.set_max_width(270.0);
+                    ui.set_min_width(260.0);
+                    ui.set_max_width(320.0);
 
                     if let Some(sel) = &selected_info {
                         draw_telemetry_block(ui, "SELECTED", sel);
@@ -273,30 +272,18 @@ fn mono_button(ui: &mut Ui, label: &str, active: bool) -> bool {
 fn configure_system_fonts(ctx: &egui::Context) {
     let win_dir = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
     let fonts_dir = win_dir.join("Fonts");
-    let candidates = ["CascadiaMono.ttf", "consola.ttf", "lucon.ttf"];
-
-    for name in candidates {
+    for name in ["CascadiaMono.ttf", "consola.ttf", "lucon.ttf"] {
         let path = fonts_dir.join(name);
         if let Ok(bytes) = std::fs::read(&path) {
             let mut defs = FontDefinitions::default();
-            defs.font_data
-                .insert("telemetry_mono".to_owned(), Arc::new(FontData::from_owned(bytes)));
-            defs.families
-                .entry(FontFamily::Monospace)
-                .or_default()
-                .insert(0, "telemetry_mono".to_owned());
-            defs.families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .insert(0, "telemetry_mono".to_owned());
+            defs.font_data.insert("telemetry_mono".to_owned(), Arc::new(FontData::from_owned(bytes)));
+            for family in [FontFamily::Monospace, FontFamily::Proportional] {
+                defs.families.entry(family).or_default().insert(0, "telemetry_mono".to_owned());
+            }
             ctx.set_fonts(defs);
             log::info!("Loaded HUD telemetry font from {}", path.display());
             return;
         }
     }
-
-    log::warn!(
-        "No Windows monospace system font found under {}; HUD text may not render",
-        fonts_dir.display()
-    );
+    log::warn!("No Windows monospace system font found under {}", fonts_dir.display());
 }

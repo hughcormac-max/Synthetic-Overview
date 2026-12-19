@@ -45,11 +45,6 @@ pub struct PickBodyRef<'a> {
     pub spatial_grid: &'a BodySpatialGrid,
 }
 
-/// Deterministic body orientation combining axial obliquity and sidereal spin (`+Z` North).
-pub fn body_orientation(axial_tilt_rad: f64, spin_angle_rad: f64) -> DQuat {
-    DQuat::from_rotation_x(axial_tilt_rad) * DQuat::from_rotation_z(spin_angle_rad)
-}
-
 /// Analytical `f64` ray-sphere intersection returning the nearest non-negative hit distance `t`.
 pub fn ray_sphere_intersect(ray: Ray64, center_km: DVec3, radius_km: f64) -> Option<f64> {
     if radius_km <= 0.0 {

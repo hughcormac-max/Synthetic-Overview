@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use glam::Vec2;
-use sim_core::{AstroNodeId, TelemetryLens};
+use sim_core::AstroNodeId;
 use sim_data::EARTH_ID;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -15,6 +15,7 @@ use crate::camera::RteCamera;
 use crate::gpu_session::GpuSession;
 use crate::hud::{HudActions, HudState};
 use crate::input::PointerController;
+use crate::lenses::next_lens;
 use crate::picking::{PickConfig, PickTarget, pick_scene};
 use crate::scene::SceneState;
 use crate::scene_render::build_draw_lists;
@@ -74,10 +75,7 @@ impl ClientApp {
     }
 
     fn toggle_lens(&mut self) {
-        self.hud.lens = match self.hud.lens {
-            TelemetryLens::BoneWhite => TelemetryLens::Geography,
-            TelemetryLens::Geography => TelemetryLens::BoneWhite,
-        };
+        self.hud.lens = next_lens(self.hud.lens);
     }
 
     fn apply_hud_actions(&mut self, actions: HudActions) {
