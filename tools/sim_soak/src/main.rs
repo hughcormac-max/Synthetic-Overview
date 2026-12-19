@@ -86,6 +86,7 @@ fn main() {
         days: args.days,
         slice_gate: gate,
         determinism_check: args.determinism_check,
+        record_daily_hashes: args.json_out.is_some() || args.csv_out.is_some(),
     };
 
     match run_soak(&config) {

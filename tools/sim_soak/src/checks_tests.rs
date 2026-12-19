@@ -187,6 +187,7 @@ fn run_soak_micro_earth_slice1_passes_with_determinism_trial1a_and_trial1b() {
             days: 2,
             slice_gate: SliceGate::Slice1Utility30d,
             determinism_check: true,
+            record_daily_hashes: false,
         };
         let report = crate::runner::run_soak(&cfg).expect("micro-earth slice1 soak");
         assert!(
@@ -196,6 +197,8 @@ fn run_soak_micro_earth_slice1_passes_with_determinism_trial1a_and_trial1b() {
         );
         assert_eq!(report.replay_state_hash, Some(report.final_state_hash));
         assert_eq!(report.daily_metrics.len(), 2);
+        assert_eq!(report.daily_metrics[0].state_hash, 0);
+        assert_eq!(report.daily_metrics[1].state_hash, report.final_state_hash);
         assert!(check_by_name(&report.checks, "power_conservation_residual").passed);
         assert!(check_by_name(&report.checks, "compute_zero_storage_overuse").passed);
         assert!(check_by_name(&report.checks, "compute_air_gap_isolation").passed);
@@ -211,11 +214,14 @@ fn run_soak_micro_earth_slice0_contract_remains_passing() {
         fixture: crate::runner::FixtureKind::MicroEarth,
         stage: TrialStage::Trial1a,
         balance_override: None,
-        days: 1,
+        days: 2,
         slice_gate: SliceGate::Slice0Contract,
         determinism_check: true,
+        record_daily_hashes: true,
     };
     let report = crate::runner::run_soak(&cfg).expect("micro-earth slice0 soak");
     assert!(report.all_passed(), "slice0 checks failed: {:#?}", report.checks);
     assert_eq!(report.replay_state_hash, Some(report.final_state_hash));
+    assert_ne!(report.daily_metrics[0].state_hash, 0);
+    assert_eq!(report.daily_metrics[1].state_hash, report.final_state_hash);
 }

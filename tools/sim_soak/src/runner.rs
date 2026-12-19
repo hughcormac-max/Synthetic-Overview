@@ -31,6 +31,7 @@ pub struct SoakConfig<'a> {
     pub days: u32,
     pub slice_gate: SliceGate,
     pub determinism_check: bool,
+    pub record_daily_hashes: bool,
 }
 
 struct PassOutput {
@@ -96,9 +97,22 @@ fn run_single_pass(
 ) -> Result<PassOutput, String> {
     let (mut world, has_hydrated_nodes) = hydrate_fixture(loaded, catalog)?;
     let (daily_metrics, utility) = if config.slice_gate == SliceGate::Slice0Contract {
-        (step_contract_days(&mut world, config.days, record_daily)?, None)
+        (
+            step_contract_days(
+                &mut world,
+                config.days,
+                record_daily,
+                config.record_daily_hashes,
+            )?,
+            None,
+        )
     } else {
-        let (daily, util) = step_utility_days(&mut world, config.days, record_daily)?;
+        let (daily, util) = step_utility_days(
+            &mut world,
+            config.days,
+            record_daily,
+            config.record_daily_hashes,
+        )?;
         (daily, Some(util))
     };
 
@@ -119,27 +133,20 @@ fn step_contract_days(
     world: &mut World,
     days: u32,
     record_daily: bool,
+    record_daily_hashes: bool,
 ) -> Result<Vec<SoakStepMetrics>, String> {
     let mut daily = Vec::with_capacity(if record_daily { days as usize } else { 0 });
     for day in 1..=days {
         step_ephemeris(world, 86_400.0)
             .map_err(|e| format!("ephemeris step failed at day {day}: {e}"))?;
         if record_daily {
-            let sim_time_sec = world.resource::<SimClock>().sim_time_sec;
-            daily.push(SoakStepMetrics {
+            daily.push(build_day_metrics(
+                world,
                 day,
-                sim_time_sec,
-                state_hash: compute_world_state_hash(world),
-                max_power_residual_gw: 0.0,
-                max_compute_overuse: 0.0,
-                mass_residual_kt: 0.0,
-                weighted_power_fulfillment: 1.0,
-                p0_power_fulfillment: 1.0,
-                life_support_fulfillment: 1.0,
-                median_price_ratio: 1.0,
-                total_population: sum_population(world),
-                unemployment_rate: 0.0,
-            });
+                record_daily_hashes || day == days,
+                (0.0, 0.0, 1.0, 1.0),
+                0.0,
+            ));
         }
     }
     Ok(daily)
@@ -149,6 +156,7 @@ fn step_utility_days(
     world: &mut World,
     days: u32,
     record_daily: bool,
+    record_daily_hashes: bool,
 ) -> Result<(Vec<SoakStepMetrics>, UtilityRunTelemetry), String> {
     let fuel_ids = collect_utility_fuel_commodities(world);
     let mut telemetry = UtilityRunTelemetry::begin(sum_commodities_kt(world, &fuel_ids));
@@ -157,30 +165,51 @@ fn step_utility_days(
     for day in 1..=days {
         let day_stats = step_one_utility_day(world, day, &mut telemetry)?;
         if record_daily {
-            let sim_time_sec = world.resource::<SimClock>().sim_time_sec;
             let current_fuel_kt = sum_commodities_kt(world, &fuel_ids);
             let mass_residual_kt = ((telemetry.initial_fuel_kt - current_fuel_kt)
                 - telemetry.reported_fuel_burned_kt)
                 .abs();
-            daily.push(SoakStepMetrics {
+            daily.push(build_day_metrics(
+                world,
                 day,
-                sim_time_sec,
-                state_hash: compute_world_state_hash(world),
-                max_power_residual_gw: day_stats.0,
-                max_compute_overuse: day_stats.1,
+                record_daily_hashes || day == days,
+                day_stats,
                 mass_residual_kt,
-                weighted_power_fulfillment: day_stats.2,
-                p0_power_fulfillment: day_stats.3,
-                life_support_fulfillment: 1.0,
-                median_price_ratio: 1.0,
-                total_population: sum_population(world),
-                unemployment_rate: 0.0,
-            });
+            ));
         }
     }
 
     telemetry.finish(sum_commodities_kt(world, &fuel_ids));
     Ok((daily, telemetry))
+}
+
+fn build_day_metrics(
+    world: &mut World,
+    day: u32,
+    compute_hash: bool,
+    day_stats: (f64, f64, f64, f64),
+    mass_residual_kt: f64,
+) -> SoakStepMetrics {
+    let sim_time_sec = world.resource::<SimClock>().sim_time_sec;
+    let state_hash = if compute_hash {
+        compute_world_state_hash(world)
+    } else {
+        0
+    };
+    SoakStepMetrics {
+        day,
+        sim_time_sec,
+        state_hash,
+        max_power_residual_gw: day_stats.0,
+        max_compute_overuse: day_stats.1,
+        mass_residual_kt,
+        weighted_power_fulfillment: day_stats.2,
+        p0_power_fulfillment: day_stats.3,
+        life_support_fulfillment: 1.0,
+        median_price_ratio: 1.0,
+        total_population: sum_population(world),
+        unemployment_rate: 0.0,
+    }
 }
 
 fn step_one_utility_day(
