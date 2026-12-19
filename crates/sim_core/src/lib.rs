@@ -25,6 +25,7 @@ mod mesh_buckets;
 pub mod resources;
 pub mod soak;
 pub mod society;
+pub mod society_solver;
 pub mod types;
 pub mod utility;
 pub mod utility_solver;
@@ -79,6 +80,11 @@ pub use society::{
     COHORT_GRID_LEN, COHORT_PAIR_COUNT, CohortAxis, CohortGrid, CultureAffinityMatrix,
     EmploymentStatus, IdeologyVector, MARGINAL_OFFSETS, PAIR_OFFSETS, Qualification, Sector,
     Temperament,
+};
+pub use society_solver::{
+    NationOrgRollups, SocietyLaborDemand, SocietyPresetSpec, SocietySolverConfig,
+    SocietySolverScratch, SocietyStepSummary, StackStaffingCache, rebuild_nation_org_rollups,
+    step_daily_society, step_monthly_demographics,
 };
 pub use types::{
     ActorId, AdminStatus, AgentId, AssetPresetId, AssetStackId, AstroNodeId, BodyKind, BodyTier,
