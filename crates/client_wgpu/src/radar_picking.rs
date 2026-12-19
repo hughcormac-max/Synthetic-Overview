@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Radar Mode inverse-AEQD hover/click picking, nearest-node lookup, and center selection.
 
 use std::f64::consts::PI;

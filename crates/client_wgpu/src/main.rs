@@ -15,6 +15,8 @@ mod org_panel;
 mod picking;
 mod radar;
 mod radar_hud;
+#[cfg(test)]
+mod radar_integration_tests;
 mod radar_picking;
 mod radar_render;
 mod renderer;

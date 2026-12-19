@@ -124,7 +124,7 @@ impl HudState {
     }
 
     /// Renders the top telemetry bar, collapsible left body catalog, and bottom-right inspector.
-    #[allow(dead_code)] // Retained for backward compatibility and tests during Phase 2.
+    #[cfg(test)]
     pub fn draw(
         &mut self,
         ui: &mut Ui,

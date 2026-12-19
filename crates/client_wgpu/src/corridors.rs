@@ -169,7 +169,7 @@ pub fn append_earth_logistics_overlays_radar(
 }
 
 /// Appends horizon-culled corridor dot-chains for all cached Layer 2 Earth corridors.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn append_earth_corridor_dots(
     out: &mut Vec<PointInstance>,
     overlay: &LogisticsOverlayCache,
@@ -220,7 +220,7 @@ pub fn append_earth_corridor_dots_radar(
 }
 
 /// Appends front-hemisphere-culled SDF icons for Earth chokepoints and sparse stalled cargo.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn append_earth_chokepoint_and_stalled_icons(
     icons: &mut Vec<IconInstance>,
     overlay: &LogisticsOverlayCache,

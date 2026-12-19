@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Radar Mode monotone `egui` reticle overlay and inspector footer telemetry.
 
 use std::f32::consts::FRAC_1_SQRT_2;

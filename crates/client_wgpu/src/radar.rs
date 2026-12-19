@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Core Azimuthal Equidistant (AEQD) projection math and state contract for Radar Mode.
 
 use std::f64::consts::PI;

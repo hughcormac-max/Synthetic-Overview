@@ -14,11 +14,16 @@ use winit::window::{Window, WindowId};
 use crate::camera::RteCamera;
 use crate::gpu_session::GpuSession;
 use crate::hud::{HudActions, HudState};
-use crate::input::PointerController;
+use crate::input::{MouseInputOutcome, PointerController};
 use crate::lenses::next_lens;
-use crate::picking::{PickConfig, PickTarget, pick_scene};
+use crate::picking::{PickBodyRef, PickConfig, PickTarget, pick_scene};
+use crate::radar::{RadarScreenTransform, RadarViewState};
+use crate::radar_hud::RadarHudView;
+use crate::radar_picking::{
+    nearest_surface_node, pick_radar_surface_node, select_initial_radar_center,
+};
 use crate::scene::SceneState;
-use crate::scene_render::{OverlayVisibility, build_draw_lists};
+use crate::scene_render::{OverlayVisibility, build_draw_lists_with_radar};
 
 /// Top-level native client state uniting `sim_core` ECS world, RTE camera, picking, and HUD.
 #[derive(Debug)]
@@ -26,6 +31,7 @@ pub struct ClientApp {
     pub scene: SceneState,
     pub camera: RteCamera,
     pub hud: HudState,
+    pub radar: RadarViewState,
     gpu: Option<GpuSession>,
     pointer: PointerController,
     last_frame: Instant,
@@ -48,10 +54,102 @@ impl ClientApp {
             scene,
             camera,
             hud: HudState::new(initial_focus),
+            radar: RadarViewState::new(initial_focus, focus_radius),
             gpu: None,
             pointer: PointerController::default(),
             last_frame: Instant::now(),
         }
+    }
+
+    fn current_viewport_px(&self) -> Vec2 {
+        self.gpu
+            .as_ref()
+            .map_or(Vec2::new(1440.0, 900.0), GpuSession::viewport_px)
+    }
+
+    /// Enters AEQD Radar Mode for the focused body, preserving any saved 3D distance mid-exit.
+    pub fn enter_radar(&mut self) {
+        if self.radar.active {
+            return;
+        }
+        let body_id = self.camera.focus_body;
+        let Some(idx) = self.scene.index_of(body_id) else {
+            return;
+        };
+        let body = &self.scene.bodies[idx];
+        let snap = &self.scene.snapshots[idx];
+        let (center_node, center_unit) = select_initial_radar_center(
+            self.hud.selected,
+            body,
+            snap,
+            self.camera.eye_pos_km(),
+        );
+        let saved_3d_distance_km = if self.radar.is_engaged() {
+            self.radar.saved_3d_distance_km
+        } else {
+            self.camera.distance_km
+        };
+        self.radar.enter(
+            body_id,
+            body.node.radius_km,
+            center_node,
+            center_unit,
+            saved_3d_distance_km,
+        );
+    }
+
+    /// Begins exiting Radar Mode back to the 3D Solar System view.
+    pub fn exit_radar(&mut self) {
+        self.radar.exit();
+    }
+
+    /// Toggles AEQD Radar Mode on or off.
+    pub fn toggle_radar(&mut self) {
+        if self.radar.active {
+            self.exit_radar();
+        } else {
+            self.enter_radar();
+        }
+    }
+
+    /// Advances Radar Mode morph/settle/North-alignment animations and syncs camera distance.
+    pub fn step_radar(&mut self, dt_sec: f64) {
+        let was_engaged = self.radar.is_engaged();
+        self.radar.step(dt_sec);
+        if was_engaged || self.radar.is_engaged() {
+            let viewport_px = self.current_viewport_px();
+            self.camera.distance_km = self
+                .radar
+                .effective_camera_distance_km(viewport_px, self.camera.fov_y_rad);
+        }
+    }
+
+    fn refresh_radar_center_node(&mut self) {
+        let Some(idx) = self.scene.index_of(self.camera.focus_body) else {
+            return;
+        };
+        let body = &self.scene.bodies[idx];
+        match nearest_surface_node(
+            self.radar.center_unit(),
+            &body.spatial_grid,
+            body.node.node_count,
+        ) {
+            Some((node_idx, unit)) => self.radar.update_center_node(Some(node_idx), Some(unit)),
+            None => self.radar.update_center_node(None, None),
+        }
+    }
+
+    fn recenter_radar_to_index(&mut self, idx: usize) {
+        let body = &self.scene.bodies[idx];
+        let snap = &self.scene.snapshots[idx];
+        let (center_node, center_unit) = select_initial_radar_center(
+            self.hud.selected,
+            body,
+            snap,
+            self.camera.eye_pos_km(),
+        );
+        self.radar
+            .recenter_body(body.node.id, body.node.radius_km, center_node, center_unit);
     }
 
     /// Returns the total number of astronomical bodies loaded into the simulation world.
@@ -61,13 +159,31 @@ impl ClientApp {
 
     /// Focuses the camera on `body_id` and resets viewing distance cleanly for its radius.
     pub fn focus_body(&mut self, body_id: AstroNodeId, reset_distance: bool) {
-        let Some((pos_km, radius_km)) = self.scene.body_pos_and_radius(body_id) else {
+        let Some(idx) = self.scene.index_of(body_id) else {
             return;
         };
+        let pos_km = self.scene.snapshots[idx].heliocentric_km;
+        let radius_km = self.scene.bodies[idx].node.radius_km;
         self.camera.focus_body = body_id;
         self.camera.focus_pos_km = pos_km;
         self.hud.focused_body = body_id;
-        if reset_distance {
+        if self.radar.active {
+            self.recenter_radar_to_index(idx);
+            self.camera.distance_km = self
+                .radar
+                .effective_camera_distance_km(self.current_viewport_px(), self.camera.fov_y_rad);
+        } else if self.radar.is_engaged() {
+            if reset_distance {
+                self.radar.saved_3d_distance_km =
+                    RteCamera::default_distance_for_radius(radius_km);
+            }
+            if self.radar.body_id != body_id {
+                self.recenter_radar_to_index(idx);
+            }
+            self.camera.distance_km = self
+                .radar
+                .effective_camera_distance_km(self.current_viewport_px(), self.camera.fov_y_rad);
+        } else if reset_distance {
             self.camera.distance_km = RteCamera::default_distance_for_radius(radius_km);
         }
     }
@@ -93,6 +209,12 @@ impl ClientApp {
             self.focus_body(body_id, true);
             self.hud.selected = Some(PickTarget::AstroBeacon(body_id));
         }
+        if actions.toggle_radar {
+            self.toggle_radar();
+        }
+        if actions.align_north && self.radar.active {
+            self.radar.trigger_align_north();
+        }
     }
 
     fn handle_key_event(&mut self, key_event: &KeyEvent) {
@@ -112,7 +234,16 @@ impl ClientApp {
             KeyCode::KeyC => self.hud.apply_overlay_toggles(true, false),
             KeyCode::KeyK => self.hud.apply_overlay_toggles(false, true),
             KeyCode::KeyO => self.hud.toggle_org_panel(),
-            KeyCode::KeyR => self.focus_body(self.camera.focus_body, true),
+            KeyCode::KeyU => self.toggle_radar(),
+            KeyCode::Escape if self.radar.active => self.exit_radar(),
+            KeyCode::KeyN if self.radar.active => self.radar.trigger_align_north(),
+            KeyCode::KeyR => {
+                if self.radar.active {
+                    self.radar.reset_zoom_and_align_north();
+                } else {
+                    self.focus_body(self.camera.focus_body, true);
+                }
+            }
             KeyCode::Tab => self.cycle_focus_body(),
             _ => {}
         }
@@ -133,14 +264,39 @@ impl ClientApp {
             self.hud.hovered = None;
             return;
         };
-        let bodies = self.scene.pick_body_refs();
-        self.hud.hovered = pick_scene(
-            cursor_px,
-            viewport_px,
-            &self.camera,
-            &bodies,
-            PickConfig::default(),
-        );
+        if self.radar.unwrap_t >= 0.5 {
+            let Some(idx) = self.scene.index_of(self.camera.focus_body) else {
+                self.hud.hovered = None;
+                return;
+            };
+            let body = &self.scene.bodies[idx];
+            let snap = &self.scene.snapshots[idx];
+            let body_ref = PickBodyRef {
+                id: snap.id,
+                center_km: snap.heliocentric_km,
+                radius_km: body.node.radius_km,
+                orientation: snap.orientation,
+                visible_lod_count: snap.visible_lod_count,
+                spatial_grid: &body.spatial_grid,
+            };
+            self.hud.hovered = pick_radar_surface_node(
+                cursor_px,
+                viewport_px,
+                &self.camera,
+                &self.radar,
+                &body_ref,
+                PickConfig::default(),
+            );
+        } else {
+            let bodies = self.scene.pick_body_refs();
+            self.hud.hovered = pick_scene(
+                cursor_px,
+                viewport_px,
+                &self.camera,
+                &bodies,
+                PickConfig::default(),
+            );
+        }
     }
 
     fn handle_click_pick(&mut self, viewport_px: Vec2) {
@@ -168,7 +324,9 @@ impl ClientApp {
         let Some(viewport_px) = self.gpu.as_ref().map(GpuSession::viewport_px) else {
             return;
         };
-        self.scene.update_lod_counts(&self.camera, viewport_px);
+        self.step_radar(dt_sec);
+        self.scene
+            .update_lod_counts_with_radar(&self.camera, viewport_px, Some(&self.radar));
 
         let pointer_over_ui = self
             .gpu
@@ -180,7 +338,7 @@ impl ClientApp {
             self.update_hover_pick(viewport_px);
         }
 
-        let draw_lists = build_draw_lists(
+        let draw_lists = build_draw_lists_with_radar(
             &self.scene,
             &self.camera,
             viewport_px,
@@ -191,10 +349,30 @@ impl ClientApp {
             },
             self.hud.hovered,
             self.hud.selected,
+            Some(&self.radar),
         );
 
+        let radar_hud_view = self.radar.is_engaged().then(|| {
+            let body_name = self
+                .scene
+                .index_of(self.camera.focus_body)
+                .map_or("UNKNOWN", |idx| self.scene.bodies[idx].node.name);
+            RadarHudView {
+                radar: &self.radar,
+                camera_distance_km: self.camera.distance_km,
+                fov_y_rad: self.camera.fov_y_rad,
+                body_name,
+            }
+        });
+
         let actions = if let Some(gpu) = self.gpu.as_mut() {
-            gpu.render_frame(&draw_lists, &mut self.hud, &self.scene, self.camera.distance_km)
+            gpu.render_frame_with_radar(
+                &draw_lists,
+                &mut self.hud,
+                &self.scene,
+                self.camera.distance_km,
+                radar_hud_view.as_ref(),
+            )
         } else {
             HudActions::default()
         };
@@ -260,24 +438,46 @@ impl ApplicationHandler for ClientApp {
             WindowEvent::CursorMoved { position, .. } => {
                 let next = Vec2::new(position.x as f32, position.y as f32);
                 if let Some(delta) = self.pointer.on_cursor_moved(next) {
-                    self.camera.orbit(delta);
+                    if self.radar.active {
+                        let transform = RadarScreenTransform::from_camera(
+                            &self.camera,
+                            viewport_px,
+                            self.radar.body_radius_km,
+                        );
+                        self.radar.apply_drag(delta, next, &transform);
+                        self.refresh_radar_center_node();
+                    } else if !self.radar.is_engaged() {
+                        self.camera.orbit(delta);
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if self
-                    .pointer
-                    .on_mouse_input(state, button, egui_consumed || wants_pointer)
-                {
-                    self.handle_click_pick(viewport_px);
+                match self.pointer.on_mouse_input_outcome(
+                    state,
+                    button,
+                    egui_consumed || wants_pointer,
+                ) {
+                    MouseInputOutcome::Click => self.handle_click_pick(viewport_px),
+                    MouseInputOutcome::DragReleased => {
+                        if self.radar.active {
+                            self.refresh_radar_center_node();
+                            self.radar.on_drag_released();
+                        }
+                    }
+                    MouseInputOutcome::None => {}
                 }
             }
             WindowEvent::MouseWheel { delta, .. } if !egui_consumed && !wants_pointer => {
-                let focus_radius = self
-                    .scene
-                    .body_pos_and_radius(self.camera.focus_body)
-                    .map_or(6_371.0, |(_, r)| r);
-                self.camera
-                    .zoom_log(PointerController::scroll_steps(delta), focus_radius);
+                let steps = PointerController::scroll_steps(delta);
+                if self.radar.active {
+                    self.radar.zoom_log(steps);
+                } else if !self.radar.is_engaged() {
+                    let focus_radius = self
+                        .scene
+                        .body_pos_and_radius(self.camera.focus_body)
+                        .map_or(6_371.0, |(_, r)| r);
+                    self.camera.zoom_log(steps, focus_radius);
+                }
             }
             _ => {}
         }

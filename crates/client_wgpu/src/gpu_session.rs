@@ -128,17 +128,6 @@ impl GpuSession {
             .resize(&self.device, new_size.width, new_size.height);
     }
 
-    /// Renders the 3D scene followed by the monotone `egui` HUD overlay and presents the frame.
-    pub fn render_frame(
-        &mut self,
-        draw_lists: &FrameDrawLists,
-        hud: &mut HudState,
-        scene: &SceneState,
-        camera_dist_km: f64,
-    ) -> HudActions {
-        self.render_frame_with_radar(draw_lists, hud, scene, camera_dist_km, None)
-    }
-
     /// Renders the 3D scene, optional Radar Mode reticle, and monotone `egui` HUD overlay.
     pub fn render_frame_with_radar(
         &mut self,

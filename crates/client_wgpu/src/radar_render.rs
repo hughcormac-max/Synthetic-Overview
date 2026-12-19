@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Radar Mode AEQD draw-list projection, morphing, and concentric range rings.
 
 use std::f64::consts::TAU;

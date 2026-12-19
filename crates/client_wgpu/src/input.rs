@@ -40,6 +40,7 @@ impl PointerController {
     }
 
     /// Processes left/right mouse button press/release; returns `true` if a clean left-click occurred.
+    #[cfg(test)]
     pub fn on_mouse_input(
         &mut self,
         state: ElementState,

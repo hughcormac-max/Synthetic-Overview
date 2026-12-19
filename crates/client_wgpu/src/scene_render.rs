@@ -23,6 +23,7 @@ use crate::scene::{BodyCache, BodySnapshot, SceneState};
 pub const SURFACE_NODE_DOT_SIZE_PX: f32 = 2.0;
 
 /// Builds per-frame GPU draw lists for Passes 1, 2, and 3 from the live `SceneState`.
+#[cfg(test)]
 pub fn build_draw_lists(
     scene: &SceneState,
     camera: &RteCamera,

@@ -167,6 +167,7 @@ impl SceneState {
     }
 
     /// Updates each body's `visible_lod_count` for the current camera and viewport.
+    #[cfg(test)]
     pub fn update_lod_counts(&mut self, camera: &RteCamera, viewport_px: Vec2) {
         self.update_lod_counts_with_radar(camera, viewport_px, None);
     }
