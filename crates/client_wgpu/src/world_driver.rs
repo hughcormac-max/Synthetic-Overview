@@ -1,16 +1,19 @@
 use std::fmt;
 
 use sim_core::{
-    AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig, HOURLY_TICK_SEC,
-    LogisticsSolverConfig, NodeEconomy, NodeSpatial, NodeUtilitySnapshot, SimClock, SimError,
-    SurfaceLogisticsGraph, TrialStage, UtilitySolverConfig, UtilityStepTelemetry,
-    build_simulation_world, step_daily_economy, step_daily_logistics, step_ephemeris,
-    step_hourly_utilities,
+    Agent, AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig, HOURLY_TICK_SEC,
+    LogisticsSolverConfig, NodeEconomy, NodeSociety, NodeSpatial, NodeUtilitySnapshot,
+    Organisation, SimClock, SimError, SurfaceLogisticsGraph, TrialStage, UtilitySolverConfig,
+    UtilityStepTelemetry, build_simulation_world, step_daily_economy, step_daily_logistics,
+    step_ephemeris, step_hourly_utilities,
 };
 use sim_data::{BalanceCatalog, EARTH_ID, Earth32kSeedBundle, hydrate_earth_32k_world};
 
 use crate::logistics_cache::{
     LogisticsOverlayCache, NodeLogisticsSnapshot, sync_earth_logistics_from_iter,
+};
+use crate::society_cache::{
+    NodeCohortSnapshot, OrgInspectorSnapshot, sync_earth_society_from_iter,
 };
 
 /// Maximum hourly utility solver sub-steps executed during a single render frame.
@@ -48,6 +51,11 @@ enum WorldOp<'a> {
     ReadEarthLogistics {
         overlay: &'a mut LogisticsOverlayCache,
         node_snapshots: &'a mut Vec<NodeLogisticsSnapshot>,
+        populated: &'a mut bool,
+    },
+    ReadEarthSociety {
+        node_cohorts: &'a mut Vec<NodeCohortSnapshot>,
+        orgs: &'a mut Vec<OrgInspectorSnapshot>,
         populated: &'a mut bool,
     },
     #[cfg(test)]
@@ -158,6 +166,18 @@ impl SimWorldHandle {
                     graph,
                     overlay,
                     node_snapshots,
+                );
+            }
+            WorldOp::ReadEarthSociety { node_cohorts, orgs, populated } => {
+                let mut q_nodes = world.query::<(&NodeSpatial, &NodeSociety, Option<&NodeEconomy>)>();
+                let mut q_orgs = world.query::<&Organisation>();
+                let mut q_agents = world.query::<&Agent>();
+                *populated = sync_earth_society_from_iter(
+                    q_nodes.iter(&world).map(|(s, soc, econ)| (s.id, soc, econ)),
+                    q_orgs.iter(&world),
+                    q_agents.iter(&world),
+                    node_cohorts,
+                    orgs,
                 );
             }
             #[cfg(test)]
@@ -271,6 +291,21 @@ impl SimWorldHandle {
         (self.driver)(WorldOp::ReadEarthLogistics {
             overlay,
             node_snapshots,
+            populated: &mut populated,
+        });
+        populated
+    }
+
+    /// Syncs Earth per-node `NodeCohortSnapshot`s and `OrgInspectorSnapshot`s from ECS state.
+    pub fn read_earth_society_snapshots(
+        &mut self,
+        node_cohorts: &mut Vec<NodeCohortSnapshot>,
+        orgs: &mut Vec<OrgInspectorSnapshot>,
+    ) -> bool {
+        let mut populated = false;
+        (self.driver)(WorldOp::ReadEarthSociety {
+            node_cohorts,
+            orgs,
             populated: &mut populated,
         });
         populated

@@ -40,10 +40,8 @@ impl ClientApp {
         let (focus_pos, focus_radius) = scene
             .body_pos_and_radius(initial_focus)
             .unwrap_or((glam::DVec3::ZERO, 6_371.0));
-        let mut camera = RteCamera::for_body(
-            initial_focus,
-            RteCamera::default_distance_for_radius(focus_radius),
-        );
+        let mut camera =
+            RteCamera::for_body(initial_focus, RteCamera::default_distance_for_radius(focus_radius));
         camera.focus_pos_km = focus_pos;
 
         Self {
@@ -78,7 +76,7 @@ impl ClientApp {
         self.hud.lens = next_lens(self.hud.lens);
     }
 
-    fn apply_hud_actions(&mut self, actions: HudActions) {
+    pub(crate) fn apply_hud_actions(&mut self, actions: HudActions) {
         if actions.toggle_pause {
             self.scene.toggle_pause();
         }
@@ -90,8 +88,7 @@ impl ClientApp {
         if let Some(lens) = actions.set_lens {
             self.hud.lens = lens;
         }
-        self.hud
-            .apply_overlay_toggles(actions.toggle_corridors, actions.toggle_chokepoints);
+        self.hud.apply_overlay_toggles(actions.toggle_corridors, actions.toggle_chokepoints);
         if let Some(body_id) = actions.focus_body {
             self.focus_body(body_id, true);
             self.hud.selected = Some(PickTarget::AstroBeacon(body_id));
@@ -102,13 +99,21 @@ impl ClientApp {
         if key_event.state != ElementState::Pressed || key_event.repeat {
             return;
         }
-        match key_event.physical_key {
-            PhysicalKey::Code(KeyCode::Space) => self.scene.toggle_pause(),
-            PhysicalKey::Code(KeyCode::KeyL) => self.toggle_lens(),
-            PhysicalKey::Code(KeyCode::KeyC) => self.hud.apply_overlay_toggles(true, false),
-            PhysicalKey::Code(KeyCode::KeyK) => self.hud.apply_overlay_toggles(false, true),
-            PhysicalKey::Code(KeyCode::KeyR) => self.focus_body(self.camera.focus_body, true),
-            PhysicalKey::Code(KeyCode::Tab) => self.cycle_focus_body(),
+        if let PhysicalKey::Code(code) = key_event.physical_key {
+            self.handle_key_code(code);
+        }
+    }
+
+    /// Dispatches a single non-repeating key press for HUD toggles and camera controls.
+    pub fn handle_key_code(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Space => self.scene.toggle_pause(),
+            KeyCode::KeyL => self.toggle_lens(),
+            KeyCode::KeyC => self.hud.apply_overlay_toggles(true, false),
+            KeyCode::KeyK => self.hud.apply_overlay_toggles(false, true),
+            KeyCode::KeyO => self.hud.toggle_org_panel(),
+            KeyCode::KeyR => self.focus_body(self.camera.focus_body, true),
+            KeyCode::Tab => self.cycle_focus_body(),
             _ => {}
         }
     }
@@ -189,12 +194,7 @@ impl ClientApp {
         );
 
         let actions = if let Some(gpu) = self.gpu.as_mut() {
-            gpu.render_frame(
-                &draw_lists,
-                &mut self.hud,
-                &self.scene,
-                self.camera.distance_km,
-            )
+            gpu.render_frame(&draw_lists, &mut self.hud, &self.scene, self.camera.distance_km)
         } else {
             HudActions::default()
         };

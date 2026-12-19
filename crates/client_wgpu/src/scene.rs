@@ -84,6 +84,7 @@ impl SceneState {
         state.sync_snapshots_from_world();
         state.sync_utility_telemetry_if_needed();
         state.sync_logistics_telemetry();
+        state.sync_society_telemetry();
         state
     }
 
@@ -94,7 +95,7 @@ impl SceneState {
         }
         self.sync_snapshots_from_world();
         self.sync_utility_telemetry_if_needed();
-        self.sync_logistics_telemetry_if_needed();
+        self.sync_daily_telemetry_if_needed();
     }
 
     pub fn clock(&self) -> SimClock {
@@ -222,12 +223,13 @@ impl SceneState {
         }
     }
 
-    fn sync_logistics_telemetry_if_needed(&mut self) {
+    fn sync_daily_telemetry_if_needed(&mut self) {
         let epoch = self.world.daily_step_epoch();
         if epoch == self.daily_sync_epoch {
             return;
         }
         self.sync_logistics_telemetry();
+        self.sync_society_telemetry();
         self.daily_sync_epoch = epoch;
     }
 
@@ -236,6 +238,14 @@ impl SceneState {
         self.world.read_earth_logistics_snapshots(
             &mut self.earth_telemetry.logistics,
             &mut self.earth_telemetry.node_logistics,
+        );
+    }
+
+    /// Refreshes Earth's per-node `CohortGrid` snapshots and `Organisation` inspector caches.
+    pub fn sync_society_telemetry(&mut self) {
+        self.world.read_earth_society_snapshots(
+            &mut self.earth_telemetry.node_cohorts,
+            &mut self.earth_telemetry.orgs,
         );
     }
 }
