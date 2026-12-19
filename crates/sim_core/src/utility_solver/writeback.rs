@@ -4,22 +4,27 @@
 use bevy_ecs::prelude::{Entity, World};
 
 use crate::assets::{AssetStack, ClassAArchetype};
+use crate::neumaier::NeumaierSum;
 use crate::resources::CommodityId;
 use crate::types::AstroNodeId;
-use crate::utility::{NodeUtilitySnapshot, UtilityPresetSpec, UtilityStepTelemetry};
+use crate::utility::{
+    NodeUtilitySnapshot, PowerSourceKind, UtilityPresetSpec, UtilitySolverConfig,
+    UtilityStepTelemetry,
+};
 use crate::utility_solver::scratch::UtilitySolverScratch;
 use crate::utility_solver::types::{NodeFuel, NodeWork, StackWork};
 use crate::world::{NodeEconomy, NodeInfrastructure, NodeSpatial};
 
 pub(super) fn writeback_world_and_telemetry(
     world: &mut World,
+    config: &UtilitySolverConfig,
     body_ids: &[AstroNodeId],
     scratch: &mut UtilitySolverScratch,
     telemetry: &mut UtilityStepTelemetry,
-) {
+) -> [f64; 4] {
     writeback_stacks(world, scratch);
     writeback_snapshots(body_ids, scratch, telemetry);
-    writeback_nodes_and_fuel(world, scratch);
+    writeback_nodes_and_fuel(world, config, scratch)
 }
 
 fn writeback_stacks(world: &mut World, scratch: &UtilitySolverScratch) {
@@ -86,13 +91,45 @@ fn writeback_snapshots(
     }
 }
 
-fn writeback_nodes_and_fuel(world: &mut World, scratch: &UtilitySolverScratch) {
-    let fuel_count = scratch.fuel_map.count;
-    let fuel_cids = scratch.fuel_map.commodities;
+#[inline]
+fn commodity_summary_slot(config: &UtilitySolverConfig, cid: CommodityId) -> Option<usize> {
+    config.fuel_specs.iter().find_map(|spec| {
+        if spec.fuel_commodity != Some(cid) {
+            return None;
+        }
+        match spec.source {
+            PowerSourceKind::Coal => Some(0),
+            PowerSourceKind::OilPeaker => Some(1),
+            PowerSourceKind::GasCcgt => Some(2),
+            PowerSourceKind::NuclearFission => Some(3),
+            _ => None,
+        }
+    })
+}
+
+#[inline]
+fn deduct_fuel_cell(econ: &mut NodeEconomy, cid: CommodityId, burn_kt: f64) -> f64 {
+    let cell = econ.stockpiles.get_mut(cid);
+    let before = cell.current_kt;
+    let after = (before - burn_kt).max(0.0);
+    cell.current_kt = after;
+    before - after
+}
+
+#[derive(Default)]
+struct RealizedBurns {
+    dense: Vec<(AstroNodeId, usize, [f64; 4])>,
+    overflow: Vec<(AstroNodeId, usize, CommodityId, f64)>,
+}
+
+fn writeback_nodes_and_fuel(
+    world: &mut World,
+    config: &UtilitySolverConfig,
+    scratch: &UtilitySolverScratch,
+) -> [f64; 4] {
     let has_overflow = !scratch.fuel_burned_overflow.is_empty();
-    let mut cached_id: Option<AstroNodeId> = None;
-    let mut cached_slice: &[NodeWork] = &[];
-    let mut cached_fuel: &[NodeFuel] = &[];
+    let mut burns = RealizedBurns::default();
+    let (mut cached_id, mut cached_slice, mut cached_fuel) = (None, &[][..], &[][..]);
 
     let mut q =
         world.query::<(&NodeSpatial, Option<&mut NodeEconomy>, Option<&mut NodeInfrastructure>)>();
@@ -104,68 +141,107 @@ fn writeback_nodes_and_fuel(world: &mut World, scratch: &UtilitySolverScratch) {
             cached_fuel = scratch.body_fuel.get(&body_id).map_or(&[], Vec::as_slice);
         }
         let idx = spatial.id.node_index as usize;
-        let Some(nw) = cached_slice.get(idx) else {
-            continue;
-        };
+        let Some(nw) = cached_slice.get(idx) else { continue };
         if (nw.has_fuel_burned() || has_overflow)
             && let Some(mut econ) = econ
         {
             apply_node_fuel_burn(
-                body_id, idx, nw.has_fuel_burned(), fuel_count, fuel_cids,
-                cached_fuel, has_overflow, scratch, &mut econ,
+                (body_id, idx, nw.has_fuel_burned()), cached_fuel, scratch, &mut econ, &mut burns,
             );
         }
-        if let Some(mut infra) = infra
-            && (nw.has_active_power()
-                || nw.compute_gen > 0.0
-                || nw.compute_load > 0.0
-                || infra.power_gen_gw != 0.0
-                || infra.power_load_gw != 0.0
-                || infra.compute_cap != 0.0
-                || infra.compute_load != 0.0)
-        {
-            infra.power_gen_gw = nw.power_gen_gw as f32;
-            infra.power_load_gw = nw.power_demand_gw as f32;
-            infra.power_storage_gwh = nw.storage_gwh as f32;
-            infra.compute_cap = nw.compute_gen as f32;
-            infra.compute_load = nw.compute_load as f32;
+        if let Some(mut infra) = infra {
+            apply_infra_writeback(nw, &mut infra);
+        }
+    }
+    finalize_realized_burns(config, scratch, &mut burns)
+}
+
+#[inline]
+fn apply_infra_writeback(nw: &NodeWork, infra: &mut NodeInfrastructure) {
+    let dirty = nw.has_active_power() || nw.compute_gen > 0.0 || nw.compute_load > 0.0
+        || infra.power_gen_gw != 0.0 || infra.power_load_gw != 0.0
+        || infra.compute_cap != 0.0 || infra.compute_load != 0.0;
+    if dirty {
+        infra.power_gen_gw = nw.power_gen_gw as f32;
+        infra.power_load_gw = nw.power_demand_gw as f32;
+        infra.power_storage_gwh = nw.storage_gwh as f32;
+        infra.compute_cap = nw.compute_gen as f32;
+        infra.compute_load = nw.compute_load as f32;
+    }
+}
+
+fn apply_node_fuel_burn(
+    (body_id, idx, has_dense): (AstroNodeId, usize, bool),
+    cached_fuel: &[NodeFuel],
+    scratch: &UtilitySolverScratch,
+    econ: &mut NodeEconomy,
+    burns: &mut RealizedBurns,
+) {
+    let (fuel_count, fuel_cids) = (scratch.fuel_map.count, scratch.fuel_map.commodities);
+    if has_dense
+        && let Some(nf) = cached_fuel.get(idx)
+    {
+        let (mut deltas, mut any) = ([0.0_f64; 4], false);
+        for (slot, cid_opt) in fuel_cids.iter().enumerate().take(fuel_count) {
+            if nf.burned_kt[slot] > 0.0
+                && let Some(cid) = *cid_opt
+            {
+                let actual = deduct_fuel_cell(econ, cid, nf.burned_kt[slot]);
+                if actual > 0.0 {
+                    deltas[slot] = actual;
+                    any = true;
+                }
+            }
+        }
+        if any {
+            burns.dense.push((body_id, idx, deltas));
+        }
+    }
+    for (&(bid, nidx, cid), &burn_kt) in &scratch.fuel_burned_overflow {
+        if bid == body_id && nidx == idx && burn_kt > 0.0 {
+            let actual = deduct_fuel_cell(econ, cid, burn_kt);
+            if actual > 0.0 {
+                burns.overflow.push((body_id, idx, cid, actual));
+            }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_node_fuel_burn(
-    body_id: AstroNodeId,
-    idx: usize,
-    has_dense: bool,
-    fuel_count: usize,
-    fuel_cids: [Option<CommodityId>; 4],
-    cached_fuel: &[NodeFuel],
-    has_overflow: bool,
+fn finalize_realized_burns(
+    config: &UtilitySolverConfig,
     scratch: &UtilitySolverScratch,
-    econ: &mut NodeEconomy,
-) {
-    if has_dense
-        && let Some(nf) = cached_fuel.get(idx)
-    {
-        for (slot, cid_opt) in fuel_cids.iter().enumerate().take(fuel_count) {
-            let burn_kt = nf.burned_kt[slot];
-            if burn_kt > 0.0
-                && let Some(cid) = *cid_opt
+    burns: &mut RealizedBurns,
+) -> [f64; 4] {
+    let (fuel_count, fuel_cids) = (scratch.fuel_map.count, scratch.fuel_map.commodities);
+    let dense_slots: [Option<usize>; 4] = std::array::from_fn(|i| {
+        (i < fuel_count)
+            .then(|| fuel_cids[i].and_then(|cid| commodity_summary_slot(config, cid)))
+            .flatten()
+    });
+    let mut realized = [NeumaierSum::new(); 4];
+    if !burns.dense.is_sorted_by_key(|&(bid, idx, _)| (bid, idx)) {
+        burns.dense.sort_unstable_by_key(|&(bid, idx, _)| (bid, idx));
+    }
+    for &(_, _, deltas) in &burns.dense {
+        for (slot, &actual) in deltas.iter().enumerate().take(fuel_count) {
+            if actual > 0.0
+                && let Some(sum_slot) = dense_slots[slot]
             {
-                let cell = econ.stockpiles.get_mut(cid);
-                cell.current_kt = (cell.current_kt - burn_kt).max(0.0);
+                realized[sum_slot].add(actual);
             }
         }
     }
-    if has_overflow {
-        for (&(bid, nidx, cid), &burn_kt) in &scratch.fuel_burned_overflow {
-            if bid == body_id && nidx == idx && burn_kt > 0.0 {
-                let cell = econ.stockpiles.get_mut(cid);
-                cell.current_kt = (cell.current_kt - burn_kt).max(0.0);
+    if !burns.overflow.is_empty() {
+        if !burns.overflow.is_sorted_by_key(|&(bid, idx, cid, _)| (bid, idx, cid)) {
+            burns.overflow.sort_unstable_by_key(|&(bid, idx, cid, _)| (bid, idx, cid));
+        }
+        for &(_, _, cid, actual) in &burns.overflow {
+            if let Some(sum_slot) = commodity_summary_slot(config, cid) {
+                realized[sum_slot].add(actual);
             }
         }
     }
+    [realized[0].total(), realized[1].total(), realized[2].total(), realized[3].total()]
 }
 
 #[inline]

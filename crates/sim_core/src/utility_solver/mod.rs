@@ -145,8 +145,10 @@ fn run_hourly_solve(
     let power_out = solve_power_pass(
         &body_ids, config, &graph.power_corridors, scratch, &mut telemetry.grids,
     )?;
+    let _ = power_out.fuel_burned_kt;
     let compute_telem = solve_compute_pass(&body_ids, config, &graph.comms_corridors, scratch)?;
-    writeback_world_and_telemetry(world, &body_ids, scratch, telemetry);
+    let realized_fuel_burned_kt =
+        writeback_world_and_telemetry(world, config, &body_ids, scratch, telemetry);
 
     let weighted_power_fulfillment = if power_out.total_demand_gw > 0.0 {
         (power_out.total_served_gw / power_out.total_demand_gw).clamp(0.0, 1.0)
@@ -165,7 +167,7 @@ fn run_hourly_solve(
         weighted_power_fulfillment,
         p0_power_fulfillment,
         compute: compute_telem,
-        fuel_burned_kt_this_hour: power_out.fuel_burned_kt,
+        fuel_burned_kt_this_hour: realized_fuel_burned_kt,
     };
     telemetry.summary = summary;
     Ok(summary)
