@@ -57,6 +57,25 @@ pub enum DataError {
 
     #[error("invalid surface domain discriminant {0} at node {1}")]
     InvalidDomain(u8, usize),
+
+    #[error("invalid admin status discriminant {0} at node {1}")]
+    InvalidAdminStatus(u8, usize),
+
+    #[error("RON parse error in {context}: {source}")]
+    RonParse {
+        context: &'static str,
+        #[source]
+        source: ron::error::SpannedError,
+    },
+
+    #[error("balance validation failed: {0}")]
+    BalanceValidation(String),
+
+    #[error("chokepoint resolution failed: {0}")]
+    ChokepointResolution(String),
+
+    #[error("simulation core error: {0}")]
+    SimCore(#[from] sim_core::SimError),
 }
 
 impl EarthSeed {

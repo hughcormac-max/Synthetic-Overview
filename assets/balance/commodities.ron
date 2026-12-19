@@ -1,0 +1,28 @@
+(
+    eps_deadband: 0.02,
+    bootstrap_reserve_ratio: 0.10,
+    p_min_ratio: 0.35,
+    p_max_ratio: 4.0,
+    mass_compression_step: 0.5,
+    pyramid_weights: (
+        t1: [1.0],
+        t2: [0.6666667, 0.3333333],
+        t3: [0.5714286, 0.2857143, 0.1428571],
+        t4: [0.5333333, 0.2666667, 0.1333333, 0.0666667],
+    ),
+    categories: [
+        (category: Volatiles, p_base: (12.0, 65.0, 110.0, 950.0), pipeline_eligible: (true, true, true, true), tier_enabled_1a: (true, true, true, false)),
+        (category: Ore, p_base: (15.0, 55.0, 260.0, 1100.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Crop, p_base: (45.0, 80.0, 140.0, 420.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Livestock, p_base: (95.0, 150.0, 260.0, 680.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Synthetics, p_base: (110.0, 180.0, 480.0, 1900.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Metal, p_base: (130.0, 280.0, 850.0, 4200.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Fuel, p_base: (35.0, 145.0, 210.0, 12000.0), pipeline_eligible: (false, true, true, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Food, p_base: (85.0, 150.0, 290.0, 760.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Aid, p_base: (210.0, 520.0, 1450.0, 6800.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Components, p_base: (320.0, 740.0, 2100.0, 9500.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Structures, p_base: (160.0, 390.0, 920.0, 3400.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Electronics, p_base: (440.0, 1250.0, 3800.0, 15500.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+        (category: Goods, p_base: (260.0, 680.0, 1750.0, 6200.0), pipeline_eligible: (false, false, false, false), tier_enabled_1a: (true, true, true, false)),
+    ],
+)

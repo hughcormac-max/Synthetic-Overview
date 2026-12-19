@@ -12,5 +12,6 @@ workspace = true
 [dependencies]
 bevy_ecs.workspace = true
 glam.workspace = true
+serde.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true

@@ -143,6 +143,16 @@ fn end_to_end_bake_round_trip_and_geographic_verification() {
         blue_marble: Some(rgb_path.clone()),
         output: out_path.clone(),
         synthetic_preview: false,
+        bake_world: false,
+        earth_seed: PathBuf::from("assets/seeds/earth_32000.soseed"),
+        natural_earth_geojson: None,
+        gpw_population_tif: None,
+        oecd_csv: None,
+        wdi_csv: None,
+        un_wpp_csv: None,
+        world_output: dir.join("world.soworld"),
+        countries_output: dir.join("countries.ron"),
+        synthetic_world_preview: false,
     };
     let report = run(&args).expect("run end-to-end bake");
 
@@ -233,6 +243,16 @@ fn cli_validation_and_synthetic_preview_round_trip() {
         blue_marble: Some(dir.join("bm.png")),
         output: out_path.clone(),
         synthetic_preview: false,
+        bake_world: false,
+        earth_seed: PathBuf::from("assets/seeds/earth_32000.soseed"),
+        natural_earth_geojson: None,
+        gpw_population_tif: None,
+        oecd_csv: None,
+        wdi_csv: None,
+        un_wpp_csv: None,
+        world_output: dir.join("world.soworld"),
+        countries_output: dir.join("countries.ron"),
+        synthetic_world_preview: false,
     };
     assert!(matches!(
         run(&missing_etopo),
@@ -244,6 +264,16 @@ fn cli_validation_and_synthetic_preview_round_trip() {
         blue_marble: None,
         output: out_path.clone(),
         synthetic_preview: false,
+        bake_world: false,
+        earth_seed: PathBuf::from("assets/seeds/earth_32000.soseed"),
+        natural_earth_geojson: None,
+        gpw_population_tif: None,
+        oecd_csv: None,
+        wdi_csv: None,
+        un_wpp_csv: None,
+        world_output: dir.join("world.soworld"),
+        countries_output: dir.join("countries.ron"),
+        synthetic_world_preview: false,
     };
     assert!(matches!(
         run(&missing_bm),
@@ -255,6 +285,16 @@ fn cli_validation_and_synthetic_preview_round_trip() {
         blue_marble: None,
         output: out_path.clone(),
         synthetic_preview: true,
+        bake_world: false,
+        earth_seed: PathBuf::from("assets/seeds/earth_32000.soseed"),
+        natural_earth_geojson: None,
+        gpw_population_tif: None,
+        oecd_csv: None,
+        wdi_csv: None,
+        un_wpp_csv: None,
+        world_output: dir.join("world.soworld"),
+        countries_output: dir.join("countries.ron"),
+        synthetic_world_preview: false,
     };
     let report = run(&preview).expect("synthetic preview succeeds");
     assert_eq!(report.summary.total, EARTH_NODE_COUNT as usize);

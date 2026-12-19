@@ -12,12 +12,23 @@
 //! - Geographic coordinates on a body's unit sphere (`+Z` North Pole):
 //!   `lat_rad = z.asin()`, `lon_rad = y.atan2(x)` (`+X` = 0 deg Prime Meridian, `+Y` = +90 deg E).
 
+pub mod assets;
 pub mod clock;
 pub mod ephemeris;
 pub mod fibonacci;
+pub mod governance;
+pub mod logistics;
+pub mod resources;
+pub mod soak;
+pub mod society;
 pub mod types;
+pub mod utility;
 pub mod world;
 
+pub use assets::{
+    AssetOutput, AssetStack, AssetStackKey, ClassAArchetype, ClassBCorridorKind, ClassCFleetKind,
+    ConstructionQueueItem, DurableCapKind, ScalarFleetPool, ServiceKind,
+};
 pub use clock::{J2000_TO_2030_SEC, MAX_TIME_SCALE, MIN_TIME_SCALE, SimClock};
 pub use ephemeris::{
     KeplerianElements, OrbitalState, evaluate_keplerian_state, sample_orbit_uniform_arclength,
@@ -29,9 +40,39 @@ pub use fibonacci::{
     compute_progressive_lod_order, fibonacci_unit_pos, generate_fibonacci_lattice,
     small_body_node_count, tier_node_count, unit_pos_to_lat_lon_deg,
 };
+pub use governance::{
+    ActorLedger, GovernanceSeat, GovernanceStructure, HouseholdCashPools, OperatingPermit,
+    Organisation, OrganisationKind, PriorityWeights, SeatDomain, SelectorSource,
+};
+pub use logistics::{
+    CargoBatch, ChokepointInstance, ChokepointKind, ChokepointStatus, StalledCargoEntry,
+    StalledCargoKey, SurfaceLogisticsGraph, TerminalTier, TransportCorridor, TransportMode,
+};
+pub use resources::{
+    COMMODITY_TIER_COUNT, CommodityId, CommodityTier, PotentialCurveParams,
+    RESOURCE_CATEGORY_COUNT, ResourceCategory, ResourceStage, StockpileCell, StockpileGrid,
+    evaluate_potential_curve,
+};
+pub use soak::{
+    InvariantCheckResult, SliceGate, SoakAcceptanceBounds, SoakReport, SoakStepMetrics,
+    compute_world_state_hash,
+};
+pub use society::{
+    Agent, AgentCoords, COHORT_ACTIVE_CELLS, COHORT_AXIS_BUCKETS, COHORT_AXIS_COUNT,
+    COHORT_GRID_LEN, COHORT_PAIR_COUNT, CohortAxis, CohortGrid, CultureAffinityMatrix,
+    EmploymentStatus, IdeologyVector, MARGINAL_OFFSETS, PAIR_OFFSETS, Qualification, Sector,
+    Temperament,
+};
 pub use types::{
-    AstroNodeId, BodyKind, BodyTier, SimError, SurfaceDomain, SurfaceNodeId, TelemetryLens,
+    ActorId, AdminStatus, AgentId, AssetPresetId, AssetStackId, AstroNodeId, BodyKind, BodyTier,
+    ChokepointId, CorridorId, CultureId, FleetPoolId, OrganisationId, SimError, SurfaceDomain,
+    SurfaceNodeId, TelemetryLens, TrialStage,
+};
+pub use utility::{
+    CommsLayer, ComputeInterface, ComputeNetworkTelemetry, ConnectedPowerGridTelemetry,
+    DiurnalCurveSpec, HOURLY_TICK_SEC, PowerPriority, PowerSourceKind, evaluate_diurnal_multiplier,
 };
 pub use world::{
-    AstroNode, AstroPosition, NodeEnvironment, NodeSpatial, build_simulation_world, step_ephemeris,
+    AstroNode, AstroPosition, DepositState, NodeDeposits, NodeEconomy, NodeEnvironment,
+    NodeInfrastructure, NodeSociety, NodeSpatial, build_simulation_world, step_ephemeris,
 };

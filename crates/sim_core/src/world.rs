@@ -7,7 +7,13 @@ use smallvec::SmallVec;
 
 use crate::clock::SimClock;
 use crate::ephemeris::{KeplerianElements, OrbitalState, evaluate_keplerian_state};
-use crate::types::{AstroNodeId, BodyKind, BodyTier, SimError, SurfaceDomain, SurfaceNodeId};
+use crate::governance::HouseholdCashPools;
+use crate::resources::StockpileGrid;
+use crate::society::CohortGrid;
+use crate::types::{
+    AdminStatus, AssetStackId, AstroNodeId, BodyKind, BodyTier, CultureId, OrganisationId,
+    SimError, SurfaceDomain, SurfaceNodeId,
+};
 
 /// Planetary-scale baseline constants for a Solar System astronomical body (`AstroNode`).
 #[derive(Component, Debug, Clone)]
@@ -53,6 +59,73 @@ pub struct NodeEnvironment {
     pub ruggedness: f32,
     pub geo_rgb: [u8; 3],
     pub land_fraction: f32,
+    pub subsurface_shelter: f32,
+    pub local_insolation_factor: f32,
+    pub local_thermal_offset_k: f32,
+    pub local_radiation_shielding: f32,
+    pub geothermal_kinetic_potential: f32,
+    pub wind_capacity_factor: f32,
+    pub hydro_potential: f32,
+    pub biosphere_fertility: f32,
+}
+
+/// Extractable crustal deposit reserve state for one deposit slot.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DepositState {
+    pub proven_reserve_kt: f64,
+    pub undiscovered_reserve_kt: f64,
+    pub richness_grade: f32,
+}
+
+/// Set 3: Resources & Crustal Deposits (`NodeDeposits`) with locked 9-slot schema incl. `coal`.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
+pub struct NodeDeposits {
+    pub volatiles: [DepositState; 4],
+    pub ores: [DepositState; 4],
+    pub coal: DepositState,
+}
+
+/// Set 4: Strictly derived infrastructure readout aggregated from live Class A `AssetStack`s.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
+pub struct NodeInfrastructure {
+    pub habitation_capacity: u64,
+    pub enclosure_tier: u8,
+    pub urbanization_density: f32,
+    pub power_gen_gw: f32,
+    pub power_load_gw: f32,
+    pub power_storage_gwh: f32,
+    pub compute_cap: f32,
+    pub compute_load: f32,
+    pub automation_penetration: f32,
+    pub ground_defense_rating: f32,
+    pub orbital_defense_rating: f32,
+    pub sensor_iot_coverage: f32,
+}
+
+/// Set 5: Economy, Logistics & Partitioned Stockpiles (`NodeEconomy`).
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct NodeEconomy {
+    pub stockpiles: Box<StockpileGrid>,
+    pub assets: Vec<AssetStackId>,
+    pub local_logistics_throughput: f32,
+    pub local_grp: f64,
+    pub life_support_fulfillment: f32,
+    pub consumer_fulfillment: f32,
+    pub household_cash: HouseholdCashPools,
+}
+
+/// Set 6: Culture, Node-Primary `CohortGrid` & Political Jurisdiction (`NodeSociety`).
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct NodeSociety {
+    pub sovereign_org_id: Option<OrganisationId>,
+    pub admin_status: AdminStatus,
+    pub primary_culture: Option<CultureId>,
+    pub culture_origins: SmallVec<[(CultureId, u64); 8]>,
+    pub cohort: Box<CohortGrid>,
+    pub local_inequality: f32,
+    pub local_cohesion: f32,
+    pub local_unrest: f32,
+    pub political_clout: f32,
 }
 
 /// Builds a fresh deterministic `bevy_ecs::World` populated with `SimClock` and all `AstroNode`s.

@@ -1,0 +1,51 @@
+(
+    fuel_densities: [
+        (
+            source: Coal,
+            fuel_commodity: Some((category: Fuel, tier: T1)),
+            gwh_e_per_kt: 2.3,
+            thermal_efficiency: 0.35,
+            requires_oxidizer: true,
+        ),
+        (
+            source: OilPeaker,
+            fuel_commodity: Some((category: Fuel, tier: T2)),
+            gwh_e_per_kt: 4.8,
+            thermal_efficiency: 0.40,
+            requires_oxidizer: true,
+        ),
+        (
+            source: GasCcgt,
+            fuel_commodity: Some((category: Volatiles, tier: T2)),
+            gwh_e_per_kt: 8.0,
+            thermal_efficiency: 0.58,
+            requires_oxidizer: true,
+        ),
+        (
+            source: NuclearFission,
+            fuel_commodity: Some((category: Fuel, tier: T4)),
+            gwh_e_per_kt: 400000.0,
+            thermal_efficiency: 0.33,
+            requires_oxidizer: false,
+        ),
+    ],
+    diurnal_urban_curve: (
+        min_multiplier: 0.75,
+        max_multiplier: 1.25,
+        trough_solar_hour: 3.0,
+        peak_solar_hour: 19.0,
+    ),
+    shed_order: [
+        P0LifeSupportBootstrap,
+        P1DefenseCommsCoreCompute,
+        P2UrbanCivic,
+        P3IndustryBulkCompute,
+    ],
+    compute_idle_power_fraction: 0.30,
+    solar_constant_w_m2: 1361.0,
+    power_line_loss_per_1000km: 0.035,
+    storage_battery_duration_h: 6.0,
+    storage_battery_round_trip_eta: 0.88,
+    storage_pumped_hydro_duration_h: 12.0,
+    storage_pumped_hydro_round_trip_eta: 0.78,
+)

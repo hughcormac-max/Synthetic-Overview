@@ -10,5 +10,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+bevy_ecs.workspace = true
+glam.workspace = true
+ron.workspace = true
+serde.workspace = true
 sim_core.workspace = true
+smallvec.workspace = true
 thiserror.workspace = true
