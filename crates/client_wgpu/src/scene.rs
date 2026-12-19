@@ -47,6 +47,7 @@ pub struct SceneState {
     pub earth_seed: Option<EarthSeed>,
     pub earth_telemetry: EarthTelemetryCache,
     utility_sync_epoch: u64,
+    daily_sync_epoch: u64,
 }
 
 impl SceneState {
@@ -78,6 +79,7 @@ impl SceneState {
             earth_seed,
             earth_telemetry,
             utility_sync_epoch: 0,
+            daily_sync_epoch: 0,
         };
         state.sync_snapshots_from_world();
         state.sync_utility_telemetry_if_needed();
@@ -85,13 +87,14 @@ impl SceneState {
         state
     }
 
-    /// Advances `SimClock`, body ephemeris positions, and capped hourly utility sub-steps.
+    /// Advances `SimClock`, body ephemeris positions, capped hourly utility sub-steps, and daily economy/logistics.
     pub fn step(&mut self, real_dt_sec: f64) {
         if let Err(err) = self.world.step(real_dt_sec) {
             log::warn!("simulation step error: {err}");
         }
         self.sync_snapshots_from_world();
         self.sync_utility_telemetry_if_needed();
+        self.sync_logistics_telemetry_if_needed();
     }
 
     pub fn clock(&self) -> SimClock {
@@ -101,6 +104,16 @@ impl SceneState {
     #[cfg(test)]
     pub fn utility_step_epoch(&self) -> u64 {
         self.world.utility_step_epoch()
+    }
+
+    #[cfg(test)]
+    pub fn daily_step_epoch(&self) -> u64 {
+        self.world.daily_step_epoch()
+    }
+
+    #[cfg(test)]
+    pub fn enable_default_daily_solvers_for_test(&mut self) {
+        self.world.enable_default_daily_solvers_for_test();
     }
 
     pub fn toggle_pause(&mut self) {
@@ -206,8 +219,16 @@ impl SceneState {
             .read_earth_utility_snapshots(&mut self.earth_telemetry.utility_snapshots)
         {
             self.utility_sync_epoch = epoch;
-            self.sync_logistics_telemetry();
         }
+    }
+
+    fn sync_logistics_telemetry_if_needed(&mut self) {
+        let epoch = self.world.daily_step_epoch();
+        if epoch == self.daily_sync_epoch {
+            return;
+        }
+        self.sync_logistics_telemetry();
+        self.daily_sync_epoch = epoch;
     }
 
     /// Refreshes Earth's Layer 2 logistics overlay and per-node stockpile snapshots from ECS.
