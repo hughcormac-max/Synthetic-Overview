@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use sim_core::{
     ActorLedger, Agent, AgentId, CohortAxis, CohortGrid, EARTH_NODE_COUNT, EmploymentStatus,
-    NodeEconomy, NodeSociety, Organisation, OrganisationId, OrganisationKind, PriorityWeights,
-    SeatDomain, SelectorSource, SurfaceNodeId,
+    MacroStepSummary, NationOrgRollups, NodeEconomy, NodeSociety, Organisation, OrganisationId,
+    OrganisationKind, PriorityWeights, SeatDomain, SelectorSource, SurfaceNodeId,
 };
 use sim_data::EARTH_ID;
 
@@ -35,17 +35,15 @@ impl NodeCohortSnapshot {
 
     /// Extracts a read-only `NodeCohortSnapshot` from live `NodeSociety` and optional `NodeEconomy`.
     pub fn from_society(society: &NodeSociety, econ: Option<&NodeEconomy>) -> Self {
-        let cohort = &society.cohort;
+        let c = &society.cohort;
         Self {
-            total_pop: cohort.total_headcount(),
-            unemployment_rate: compute_unemployment_rate(
-                cohort.marginal(CohortAxis::EmploymentStatus),
-            ),
-            sectors: copy_array(cohort.marginal(CohortAxis::Sector)),
-            wealth_buckets: copy_array(cohort.marginal(CohortAxis::Wealth)),
-            avg_edu: avg_five_bucket(cohort.marginal(CohortAxis::Education)),
-            avg_health: avg_five_bucket(cohort.marginal(CohortAxis::Health)),
-            avg_attitude: avg_five_bucket(cohort.marginal(CohortAxis::CivicAttitude)),
+            total_pop: c.total_headcount(),
+            unemployment_rate: compute_unemployment_rate(c.marginal(CohortAxis::EmploymentStatus)),
+            sectors: copy_array(c.marginal(CohortAxis::Sector)),
+            wealth_buckets: copy_array(c.marginal(CohortAxis::Wealth)),
+            avg_edu: avg_five_bucket(c.marginal(CohortAxis::Education)),
+            avg_health: avg_five_bucket(c.marginal(CohortAxis::Health)),
+            avg_attitude: avg_five_bucket(c.marginal(CohortAxis::CivicAttitude)),
             local_unrest: society.local_unrest,
             local_cohesion: society.local_cohesion,
             local_inequality: society.local_inequality,
@@ -62,6 +60,36 @@ pub struct SeatInspectorSnapshot {
     pub power_weight: f32,
     pub agent_id: Option<AgentId>,
     pub agent_name: String,
+}
+
+/// Read-only global macroeconomic telemetry snapshot extracted from `MacroStepSummary`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MacroSummarySnapshot {
+    pub day: u64,
+    pub cpi: f64,
+    pub global_base_rate: f64,
+    pub unemployment_rate: f64,
+    pub total_global_grp: f64,
+}
+
+impl MacroSummarySnapshot {
+    /// Projects a live `MacroStepSummary` resource into a compact UI snapshot.
+    pub fn from_summary(summary: &MacroStepSummary) -> Self {
+        Self {
+            day: summary.day,
+            cpi: summary.cpi,
+            global_base_rate: summary.global_base_rate,
+            unemployment_rate: summary.unemployment_rate,
+            total_global_grp: summary.total_global_grp,
+        }
+    }
+}
+
+/// Optional Slice 3 ECS resource references consumed when syncing Earth society telemetry.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SocietySolverResources<'a> {
+    pub nation_rollups: Option<&'a NationOrgRollups>,
+    pub macro_summary: Option<&'a MacroStepSummary>,
 }
 
 /// Read-only institutional, governance, ledger, and `Nation-Org` demographic roll-up snapshot.
@@ -103,6 +131,12 @@ struct OrgRollupAccum {
 }
 
 impl OrgRollupAccum {
+    fn from_cohort(cohort: &CohortGrid) -> Self {
+        let mut acc = Self::default();
+        acc.add_cohort(cohort);
+        acc
+    }
+
     fn add_cohort(&mut self, cohort: &CohortGrid) {
         let total = cohort.total_headcount();
         if total == 0 {
@@ -110,12 +144,10 @@ impl OrgRollupAccum {
         }
         self.pop = self.pop.saturating_add(total);
         let emp = cohort.marginal(CohortAxis::EmploymentStatus);
-        self.unemployed = self
-            .unemployed
-            .saturating_add(emp.get(EmploymentStatus::Unemployed as usize).copied().unwrap_or(0));
-        self.employed = self
-            .employed
-            .saturating_add(emp.get(EmploymentStatus::Employed as usize).copied().unwrap_or(0));
+        let unemp = emp.get(EmploymentStatus::Unemployed as usize).copied().unwrap_or(0);
+        let empl = emp.get(EmploymentStatus::Employed as usize).copied().unwrap_or(0);
+        self.unemployed = self.unemployed.saturating_add(unemp);
+        self.employed = self.employed.saturating_add(empl);
         add_slice_into(&mut self.wealth, cohort.marginal(CohortAxis::Wealth));
         add_slice_into(&mut self.sectors, cohort.marginal(CohortAxis::Sector));
         add_slice_into(&mut self.edu, cohort.marginal(CohortAxis::Education));
@@ -128,77 +160,81 @@ impl OrgRollupAccum {
     }
 }
 
-/// Pure helper syncing Earth `NodeCohortSnapshot`s and `OrgInspectorSnapshot`s from ECS iterators.
+/// Pure helper syncing Earth `NodeCohortSnapshot`s, `OrgInspectorSnapshot`s, and macro summary.
 pub fn sync_earth_society_from_iter<'a>(
     nodes: impl Iterator<Item = (SurfaceNodeId, &'a NodeSociety, Option<&'a NodeEconomy>)>,
     orgs_iter: impl Iterator<Item = &'a Organisation>,
     agents_iter: impl Iterator<Item = &'a Agent>,
+    resources: SocietySolverResources<'_>,
     node_cohorts: &mut Vec<NodeCohortSnapshot>,
     orgs: &mut Vec<OrgInspectorSnapshot>,
+    macro_out: &mut Option<MacroSummarySnapshot>,
 ) -> bool {
-    let mut has_nodes = false;
+    let cached_rollups = resources.nation_rollups.filter(|r| !r.by_org.is_empty());
+    let mut live_rollups: HashMap<OrganisationId, OrgRollupAccum> = HashMap::new();
+    let has_nodes = sync_node_cohorts(nodes, cached_rollups.is_none(), node_cohorts, &mut live_rollups);
+
+    *macro_out = resources.macro_summary.map(MacroSummarySnapshot::from_summary);
+    let macro_by_org: HashMap<OrganisationId, (f64, f64)> = resources
+        .macro_summary
+        .map(|s| s.org_telemetry.iter().map(|t| (t.org_id, (t.revenue, t.net_profit))).collect())
+        .unwrap_or_default();
+    let agent_names: HashMap<AgentId, &str> = agents_iter.map(|a| (a.id, a.name.as_str())).collect();
+
+    orgs.clear();
+    for org in orgs_iter {
+        let cached = cached_rollups.and_then(|nr| nr.by_org.get(&org.id)).map(|g| OrgRollupAccum::from_cohort(g));
+        let rollup = cached.as_ref().or_else(|| live_rollups.get(&org.id));
+        let flows = macro_by_org.get(&org.id).copied().unwrap_or((0.0, 0.0));
+        orgs.push(build_org_snapshot(org, &agent_names, rollup, flows));
+    }
+    orgs.sort_unstable_by_key(|o| (org_kind_sort_key(o.kind), o.id.0));
+    if !has_nodes { node_cohorts.clear(); }
+    has_nodes || !orgs.is_empty()
+}
+
+fn sync_node_cohorts<'a>(
+    nodes: impl Iterator<Item = (SurfaceNodeId, &'a NodeSociety, Option<&'a NodeEconomy>)>,
+    accumulate_live: bool,
+    node_cohorts: &mut Vec<NodeCohortSnapshot>,
+    live_rollups: &mut HashMap<OrganisationId, OrgRollupAccum>,
+) -> bool {
     if node_cohorts.len() < EARTH_NODE_COUNT as usize {
         node_cohorts.resize_with(EARTH_NODE_COUNT as usize, NodeCohortSnapshot::default);
     }
-    let mut rollups: HashMap<OrganisationId, OrgRollupAccum> = HashMap::new();
+    let mut has_nodes = false;
     for (node_id, society, econ) in nodes {
-        if node_id.body_id != EARTH_ID {
-            continue;
-        }
+        if node_id.body_id != EARTH_ID { continue; }
         if let Some(slot) = node_cohorts.get_mut(node_id.node_index as usize) {
             *slot = NodeCohortSnapshot::from_society(society, econ);
             has_nodes = true;
         }
-        if let Some(org_id) = society.sovereign_org_id
-            && society.cohort.total_headcount() > 0
-        {
-            rollups.entry(org_id).or_default().add_cohort(&society.cohort);
+        if accumulate_live && let Some(org_id) = society.sovereign_org_id && society.cohort.total_headcount() > 0 {
+            live_rollups.entry(org_id).or_default().add_cohort(&society.cohort);
         }
     }
-
-    let agent_names: HashMap<AgentId, &str> = agents_iter.map(|a| (a.id, a.name.as_str())).collect();
-    orgs.clear();
-    for org in orgs_iter {
-        orgs.push(build_org_snapshot(org, &agent_names, rollups.get(&org.id)));
-    }
-    orgs.sort_unstable_by_key(|o| (org_kind_sort_key(o.kind), o.id.0));
-
-    let has_any = has_nodes || !orgs.is_empty();
-    if !has_nodes {
-        node_cohorts.clear();
-    }
-    has_any
+    has_nodes
 }
 
-fn build_seat_snapshots(
-    org: &Organisation,
-    agent_names: &HashMap<AgentId, &str>,
-) -> Vec<SeatInspectorSnapshot> {
-    org.governance
-        .seats
-        .iter()
-        .map(|seat| {
-            let agent_name = match seat.occupant {
-                Some(aid) => agent_names
-                    .get(&aid)
-                    .map_or_else(|| format!("AGENT #{}", aid.0), |name| (*name).to_owned()),
-                None => "VACANT".to_owned(),
-            };
-            SeatInspectorSnapshot {
-                domain: seat.domain,
-                selector_source: seat.selector_source,
-                power_weight: seat.power_weight,
-                agent_id: seat.occupant,
-                agent_name,
-            }
-        })
-        .collect()
+fn build_seat_snapshots(org: &Organisation, agent_names: &HashMap<AgentId, &str>) -> Vec<SeatInspectorSnapshot> {
+    org.governance.seats.iter().map(|seat| {
+        let agent_name = match seat.occupant {
+            Some(aid) => agent_names.get(&aid).map_or_else(|| format!("AGENT #{}", aid.0), |n| (*n).to_owned()),
+            None => "VACANT".to_owned(),
+        };
+        SeatInspectorSnapshot {
+            domain: seat.domain,
+            selector_source: seat.selector_source,
+            power_weight: seat.power_weight,
+            agent_id: seat.occupant,
+            agent_name,
+        }
+    }).collect()
 }
 
 fn build_org_snapshot(
-    org: &Organisation,
-    agent_names: &HashMap<AgentId, &str>,
-    rollup: Option<&OrgRollupAccum>,
+    org: &Organisation, agent_names: &HashMap<AgentId, &str>,
+    rollup: Option<&OrgRollupAccum>, (revenue, net_profit): (f64, f64),
 ) -> OrgInspectorSnapshot {
     let default_rollup = OrgRollupAccum::default();
     let r = rollup.unwrap_or(&default_rollup);
@@ -221,8 +257,8 @@ fn build_org_snapshot(
         rollup_avg_edu: avg_five_bucket(&r.edu),
         rollup_avg_health: avg_five_bucket(&r.health),
         rollup_avg_attitude: avg_five_bucket(&r.attitude),
-        revenue: 0.0,
-        net_profit: 0.0,
+        revenue,
+        net_profit,
     }
 }
 
@@ -237,35 +273,20 @@ const fn org_kind_sort_key(kind: OrganisationKind) -> u8 {
 
 /// Computes unemployed fraction of the active labor force (`unemployed + employed`).
 pub fn compute_unemployment_rate(emp: &[u64]) -> f64 {
-    let unemployed = emp
-        .get(EmploymentStatus::Unemployed as usize)
-        .copied()
-        .unwrap_or(0);
-    let employed = emp
-        .get(EmploymentStatus::Employed as usize)
-        .copied()
-        .unwrap_or(0);
+    let unemployed = emp.get(EmploymentStatus::Unemployed as usize).copied().unwrap_or(0);
+    let employed = emp.get(EmploymentStatus::Employed as usize).copied().unwrap_or(0);
     let labor_force = unemployed.saturating_add(employed);
-    if labor_force == 0 {
-        0.0
-    } else {
-        unemployed as f64 / labor_force as f64
-    }
+    if labor_force == 0 { 0.0 } else { unemployed as f64 / labor_force as f64 }
 }
 
 /// Computes normalized `0.0..=1.0` population-weighted average over a 5-bucket marginal (`0..=4`).
 pub fn avg_five_bucket(buckets: &[u64]) -> f32 {
-    let mut total = 0_u64;
-    let mut weighted = 0_u128;
+    let (mut total, mut weighted) = (0_u64, 0_u128);
     for (idx, &count) in buckets.iter().take(5).enumerate() {
         total = total.saturating_add(count);
         weighted = weighted.saturating_add(u128::from(count) * (idx as u128));
     }
-    if total == 0 {
-        0.0
-    } else {
-        (weighted as f64 / (4.0 * total as f64)).clamp(0.0, 1.0) as f32
-    }
+    if total == 0 { 0.0 } else { (weighted as f64 / (4.0 * total as f64)).clamp(0.0, 1.0) as f32 }
 }
 
 fn copy_array<const N: usize>(slice: &[u64]) -> [u64; N] {
@@ -276,7 +297,5 @@ fn copy_array<const N: usize>(slice: &[u64]) -> [u64; N] {
 }
 
 fn add_slice_into(dst: &mut [u64], src: &[u64]) {
-    for (d, &s) in dst.iter_mut().zip(src.iter()) {
-        *d = d.saturating_add(s);
-    }
+    for (d, &s) in dst.iter_mut().zip(src.iter()) { *d = d.saturating_add(s); }
 }

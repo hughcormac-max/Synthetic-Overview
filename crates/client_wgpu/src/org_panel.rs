@@ -8,10 +8,10 @@ use crate::hud::{BONE_WHITE, DIM_SLATE, HAIRLINE, PANEL_BG, mono_button, mono_te
 use crate::lenses::EarthNodeMeta;
 use crate::picking::PickTarget;
 use crate::scene::SceneState;
-use crate::society_cache::OrgInspectorSnapshot;
+use crate::society_cache::{MacroSummarySnapshot, OrgInspectorSnapshot};
 use crate::society_fmt::{
-    format_cohort_indices_line, format_cohort_pop_unemp_line, format_org_header,
-    format_org_ledger_lines, format_org_policy_line, format_priority_bar_lines,
+    format_cohort_indices_line, format_cohort_pop_unemp_line, format_macro_summary_line,
+    format_org_header, format_org_ledger_lines, format_org_policy_line, format_priority_bar_lines,
     format_seat_header_line, format_seat_occupant_line, format_top_sectors_line,
     format_wealth_bar_line,
 };
@@ -115,6 +115,8 @@ pub fn draw_org_panel(
         .show(ui, |ui| {
             draw_panel_header(state, ui, orgs, active_idx);
             ui.separator();
+            draw_global_macro_block(ui, scene.earth_telemetry.macro_summary);
+            ui.separator();
             let Some(idx) = active_idx.and_then(|_| {
                 state
                     .selected_org
@@ -155,6 +157,12 @@ fn draw_panel_header(
             }
         });
     }
+}
+
+fn draw_global_macro_block(ui: &mut Ui, summary: Option<MacroSummarySnapshot>) {
+    ui.label(mono_text("GLOBAL MACRO", DIM_SLATE));
+    let color = if summary.is_some() { BONE_WHITE } else { DIM_SLATE };
+    ui.label(mono_text(&format_macro_summary_line(summary), color));
 }
 
 fn draw_org_body(ui: &mut Ui, org: &OrgInspectorSnapshot) {

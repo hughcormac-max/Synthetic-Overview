@@ -241,11 +241,12 @@ impl SceneState {
         );
     }
 
-    /// Refreshes Earth's per-node `CohortGrid` snapshots and `Organisation` inspector caches.
+    /// Refreshes Earth's per-node `CohortGrid` snapshots, `Organisation` caches, and macro summary.
     pub fn sync_society_telemetry(&mut self) {
         self.world.read_earth_society_snapshots(
             &mut self.earth_telemetry.node_cohorts,
             &mut self.earth_telemetry.orgs,
+            &mut self.earth_telemetry.macro_summary,
         );
     }
 }

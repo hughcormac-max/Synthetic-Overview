@@ -4,8 +4,9 @@
 use sim_core::{
     ActorLedger, AdminStatus, Agent, AgentCoords, AgentId, CohortGrid, EARTH_NODE_COUNT,
     GovernanceSeat, GovernanceStructure, HOURLY_TICK_SEC, HouseholdCashPools, IdeologyVector,
-    NodeEconomy, NodeSociety, Organisation, OrganisationId, OrganisationKind, PriorityWeights,
-    SeatDomain, SelectorSource, SurfaceDomain, SurfaceNodeId, Temperament,
+    MacroStepSummary, NationOrgRollups, NodeEconomy, NodeSociety, OrgMacroTelemetry, Organisation,
+    OrganisationId, OrganisationKind, PriorityWeights, SeatDomain, SelectorSource, SurfaceDomain,
+    SurfaceNodeId, Temperament,
 };
 use sim_data::{
     CountryProvenance, CountrySeedProfile, CountrySeedTable, DataProvenance, EARTH_ID,
@@ -21,12 +22,13 @@ use crate::picking::PickTarget;
 use crate::scene::SceneState;
 use crate::scene_inspect::inspect_target;
 use crate::society_cache::{
-    NodeCohortSnapshot, OrgInspectorSnapshot, sync_earth_society_from_iter,
+    MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot, SocietySolverResources,
+    sync_earth_society_from_iter,
 };
 use crate::society_fmt::{
-    format_ascii_bar, format_node_cohort_lines, format_org_header, format_org_ledger_lines,
-    format_org_policy_line, format_priority_bar_lines, format_seat_header_line,
-    format_seat_occupant_line,
+    format_ascii_bar, format_macro_summary_line, format_node_cohort_lines, format_org_header,
+    format_org_ledger_lines, format_org_policy_line, format_priority_bar_lines,
+    format_seat_header_line, format_seat_occupant_line,
 };
 
 fn make_cohort(
@@ -152,14 +154,18 @@ fn org_button_and_key_o_toggle_org_panel_and_cycle_across_org_kinds() {
     ];
     let mut node_cohorts = Vec::new();
     let mut org_snaps = Vec::new();
+    let mut macro_snap = None;
     sync_earth_society_from_iter(
         std::iter::empty(),
         orgs_raw.iter(),
         std::iter::empty(),
+        SocietySolverResources::default(),
         &mut node_cohorts,
         &mut org_snaps,
+        &mut macro_snap,
     );
     assert_eq!(org_snaps.len(), 4);
+    assert!(macro_snap.is_none());
 
     let mut meta = vec![EarthNodeMeta::default(); 4];
     meta[2].sovereign_org_id = Some(OrganisationId(10));
@@ -317,12 +323,15 @@ fn build_rollup_test_snapshots() -> (Vec<NodeCohortSnapshot>, Vec<OrgInspectorSn
     ];
     let mut node_cohorts = Vec::new();
     let mut org_snaps = Vec::new();
+    let mut macro_snap = None;
     assert!(sync_earth_society_from_iter(
         nodes.into_iter(),
         orgs_raw.iter(),
         agents.iter(),
+        SocietySolverResources::default(),
         &mut node_cohorts,
         &mut org_snaps,
+        &mut macro_snap,
     ));
     (node_cohorts, org_snaps)
 }
@@ -362,6 +371,104 @@ fn org_snapshot_formatting_and_nation_org_rollup_aggregate_sovereign_nodes_exact
     assert!(format_seat_occupant_line(&usa.seats[0]).contains("Elena Vance (#7)"));
 }
 
+fn assert_hydrated_org_roster(orgs: &[OrgInspectorSnapshot]) {
+    assert!(orgs.len() >= 2, "expected at least 2 orgs, got {}", orgs.len());
+    let has_nation = |iso: &str| {
+        orgs.iter().any(|o| {
+            o.kind == OrganisationKind::NationState && o.iso_code.as_deref() == Some(iso)
+        })
+    };
+    assert!(has_nation("USA"), "missing sovereign USA NationState");
+    assert!(has_nation("JPN"), "missing sovereign JPN NationState");
+    assert!(orgs.iter().any(|o| o.kind == OrganisationKind::Megacorp), "missing Megacorp");
+    assert!(orgs.iter().any(|o| o.kind == OrganisationKind::JointVenture), "missing JointVenture");
+    assert!(orgs.iter().any(|o| o.kind == OrganisationKind::SubOrg), "missing SubOrg");
+}
+
+#[test]
+fn sync_society_prefers_nation_org_rollups_and_surfaces_macro_telemetry() {
+    let orgs_raw = [
+        make_org(0, Some(*b"USA"), "United States", OrganisationKind::NationState, Vec::new()),
+        make_org(5, None, "Orbital Heavy", OrganisationKind::Megacorp, Vec::new()),
+    ];
+    let mut rollups = NationOrgRollups::default();
+    let cached_cohort = make_cohort(
+        9_500_000,
+        [0.05, 0.75, 0.20],
+        [0.05, 0.05, 0.30, 0.25, 0.15, 0.10, 0.05, 0.05],
+        [0.10, 0.20, 0.40, 0.20, 0.10],
+        [0.0, 0.0, 0.5, 0.5, 0.0],
+        [0.0, 0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+    );
+    rollups.by_org.insert(OrganisationId(0), cached_cohort);
+
+    let summary = MacroStepSummary {
+        day: 4,
+        cpi: 1.04,
+        global_base_rate: 0.05,
+        unemployment_rate: 0.0625,
+        total_global_grp: 1.2e12,
+        org_telemetry: vec![
+            OrgMacroTelemetry {
+                org_id: OrganisationId(0),
+                revenue: 4.5e10,
+                costs: 3.0e10,
+                taxes_paid: 0.0,
+                net_profit: 1.5e10,
+                monopoly_rent_collected: 0.0,
+                book_value: 2.0e11,
+            },
+            OrgMacroTelemetry {
+                org_id: OrganisationId(5),
+                revenue: 1.2e10,
+                costs: 9.0e9,
+                taxes_paid: 1.5e9,
+                net_profit: 1.5e9,
+                monopoly_rent_collected: 2.0e8,
+                book_value: 8.0e10,
+            },
+        ],
+        ..MacroStepSummary::default()
+    };
+
+    let (mut node_cohorts, mut org_snaps, mut macro_snap) = (Vec::new(), Vec::new(), None);
+    let resources = SocietySolverResources {
+        nation_rollups: Some(&rollups),
+        macro_summary: Some(&summary),
+    };
+    assert!(sync_earth_society_from_iter(
+        std::iter::empty(),
+        orgs_raw.iter(),
+        std::iter::empty(),
+        resources,
+        &mut node_cohorts,
+        &mut org_snaps,
+        &mut macro_snap,
+    ));
+
+    let snap = macro_snap.expect("macro summary populated");
+    assert_eq!(snap, MacroSummarySnapshot::from_summary(&summary));
+    assert_eq!(org_snaps[0].rollup_pop, 9_500_000);
+    assert!((org_snaps[0].revenue - 4.5e10).abs() < 1.0e-3);
+    assert!((org_snaps[0].net_profit - 1.5e10).abs() < 1.0e-3);
+    assert!((org_snaps[1].revenue - 1.2e10).abs() < 1.0e-3);
+    assert!((org_snaps[1].net_profit - 1.5e9).abs() < 1.0e-3);
+
+    let macro_line = format_macro_summary_line(Some(snap));
+    assert!(macro_line.contains("CPI 1.04"));
+    assert!(macro_line.contains("r_base 5.00%"));
+    assert!(macro_line.contains("UNEMP  6.2%") || macro_line.contains("UNEMP  6.3%"));
+    assert!(!macro_line.contains('\x24') && !macro_line.contains('\x5c'));
+
+    let pending_line = format_macro_summary_line(None);
+    assert!(pending_line.contains("CPI") && pending_line.contains("r_base") && pending_line.contains("UNEMP"));
+
+    let ledger_lines = format_org_ledger_lines(&org_snaps[0]);
+    assert!(ledger_lines[2].contains("REV") && ledger_lines[2].contains("45.00B Cr"));
+    assert!(ledger_lines[2].contains("PROF") && ledger_lines[2].contains("15.00B Cr"));
+}
+
 #[test]
 fn hydrated_scene_syncs_society_and_renders_org_panel_in_egui_without_panic() {
     let base_scene = SceneState::new();
@@ -371,7 +478,7 @@ fn hydrated_scene_syncs_society_and_renders_org_panel_in_egui_without_panic() {
     let bundle = build_minimal_bundle(earth_seed);
     let mut scene = SceneState::from_earth_bundle(Some(&bundle));
     assert_eq!(scene.earth_telemetry.node_cohorts.len(), EARTH_NODE_COUNT as usize);
-    assert_eq!(scene.earth_telemetry.orgs.len(), 2);
+    assert_hydrated_org_roster(&scene.earth_telemetry.orgs);
     assert!(scene.earth_telemetry.orgs.iter().any(|o| o.rollup_pop > 0));
 
     let inhabited_idx = bundle
@@ -405,7 +512,63 @@ fn hydrated_scene_syncs_society_and_renders_org_panel_in_egui_without_panic() {
         scene.step(1.0);
     }
     assert_eq!(scene.daily_step_epoch(), 1);
-    assert_eq!(scene.earth_telemetry.orgs.len(), 2);
+    assert_hydrated_org_roster(&scene.earth_telemetry.orgs);
+    assert!(scene.earth_telemetry.macro_summary.is_some());
+}
+
+#[test]
+fn daily_slice3_solvers_step_every_twenty_four_hours_and_refresh_snapshots() {
+    let base_scene = SceneState::new();
+    let Some(earth_seed) = base_scene.earth_seed else {
+        return;
+    };
+    let bundle = build_minimal_bundle(earth_seed);
+    let mut scene = SceneState::from_earth_bundle(Some(&bundle));
+    scene.enable_default_daily_solvers_for_test();
+    assert_eq!(scene.daily_step_epoch(), 0);
+    assert!(scene.earth_telemetry.macro_summary.is_none());
+
+    scene.set_time_scale(HOURLY_TICK_SEC).expect("valid hourly scale");
+    for _ in 0..23 {
+        scene.step(1.0);
+    }
+    assert_eq!(scene.daily_step_epoch(), 0);
+    assert!(scene.earth_telemetry.macro_summary.is_none());
+
+    scene.step(1.0);
+    assert_eq!(scene.daily_step_epoch(), 1);
+    let day1 = scene
+        .earth_telemetry
+        .macro_summary
+        .expect("macro summary must populate on first 24h daily step");
+    assert_eq!(day1.day, 0);
+    assert!(day1.cpi.is_finite() && day1.cpi > 0.0);
+    assert!(day1.global_base_rate.is_finite() && day1.global_base_rate > 0.0);
+    assert!(day1.unemployment_rate.is_finite() && (0.0..=1.0).contains(&day1.unemployment_rate));
+    assert_hydrated_org_roster(&scene.earth_telemetry.orgs);
+    assert!(scene.earth_telemetry.orgs.iter().any(|o| o.rollup_pop > 0));
+    for org in &scene.earth_telemetry.orgs {
+        assert!(org.revenue.is_finite() && org.net_profit.is_finite());
+    }
+
+    let ctx = egui::Context::default();
+    let mut hud = crate::hud::HudState::new(EARTH_ID);
+    hud.toggle_org_panel();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = hud.draw(ui, scene.clock(), 20_000.0, &scene);
+    });
+    output.textures_delta.clear();
+
+    for _ in 0..24 {
+        scene.step(1.0);
+    }
+    assert_eq!(scene.daily_step_epoch(), 2);
+    let day2 = scene
+        .earth_telemetry
+        .macro_summary
+        .expect("macro summary must refresh on second 24h daily step");
+    assert_eq!(day2.day, 1);
+    assert!(day2.cpi.is_finite() && day2.cpi > 0.0);
 }
 
 fn build_minimal_bundle(earth_seed: EarthSeed) -> Earth32kSeedBundle {
