@@ -81,6 +81,7 @@ impl SceneState {
         };
         state.sync_snapshots_from_world();
         state.sync_utility_telemetry_if_needed();
+        state.sync_logistics_telemetry();
         state
     }
 
@@ -205,6 +206,15 @@ impl SceneState {
             .read_earth_utility_snapshots(&mut self.earth_telemetry.utility_snapshots)
         {
             self.utility_sync_epoch = epoch;
+            self.sync_logistics_telemetry();
         }
+    }
+
+    /// Refreshes Earth's Layer 2 logistics overlay and per-node stockpile snapshots from ECS.
+    pub fn sync_logistics_telemetry(&mut self) {
+        self.world.read_earth_logistics_snapshots(
+            &mut self.earth_telemetry.logistics,
+            &mut self.earth_telemetry.node_logistics,
+        );
     }
 }

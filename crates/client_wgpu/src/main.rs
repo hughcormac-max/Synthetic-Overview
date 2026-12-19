@@ -4,10 +4,13 @@
 
 mod app;
 mod camera;
+mod corridors;
 mod gpu_session;
 mod hud;
 mod input;
 mod lenses;
+mod logistics_cache;
+mod logistics_fmt;
 mod picking;
 mod renderer;
 mod scene;

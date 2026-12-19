@@ -15,7 +15,9 @@ use crate::picking::PickTarget;
 use crate::renderer::{FrameDrawLists, ICON_KIND_HOVER, ICON_KIND_SELECTED, PointInstance};
 use crate::scene::SceneState;
 use crate::scene_inspect::inspect_target;
-use crate::scene_render::{BONE_WHITE_RGB, SURFACE_NODE_DOT_SIZE_PX, build_draw_lists};
+use crate::scene_render::{
+    BONE_WHITE_RGB, OverlayVisibility, SURFACE_NODE_DOT_SIZE_PX, build_draw_lists,
+};
 
 fn first_surface_node(lists: &FrameDrawLists) -> &PointInstance {
     lists
@@ -146,7 +148,9 @@ fn assert_all_four_lenses_distinct(scene: &SceneState, cam: &RteCamera, viewport
     ];
     let draws: Vec<FrameDrawLists> = lenses
         .iter()
-        .map(|&lens| build_draw_lists(scene, cam, viewport, lens, hovered, selected))
+        .map(|&lens| {
+            build_draw_lists(scene, cam, viewport, lens, OverlayVisibility::default(), hovered, selected)
+        })
         .collect();
 
     assert!(!draws[0].occluders.is_empty());
@@ -234,6 +238,8 @@ fn hydrated_earth_bundle_runs_hourly_utilities_and_populates_telemetry_cache() {
     assert!(scene.earth_telemetry.hydrated);
     assert_eq!(scene.utility_step_epoch(), 1);
     assert_eq!(scene.earth_telemetry.utility_snapshots.len(), EARTH_NODE_COUNT as usize);
+    assert_eq!(scene.earth_telemetry.logistics.chokepoints.len(), 13);
+    assert_eq!(scene.earth_telemetry.node_logistics.len(), EARTH_NODE_COUNT as usize);
 
     scene.set_time_scale(HOURLY_TICK_SEC).expect("valid scale");
     scene.step(1.5);

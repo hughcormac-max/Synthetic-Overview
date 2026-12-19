@@ -1,11 +1,17 @@
 use std::fmt;
 
 use sim_core::{
-    AstroNode, AstroNodeId, AstroPosition, HOURLY_TICK_SEC, NodeUtilitySnapshot, SimClock,
-    SimError, TrialStage, UtilitySolverConfig, UtilityStepTelemetry, build_simulation_world,
-    step_ephemeris, step_hourly_utilities,
+    AstroNode, AstroNodeId, AstroPosition, HOURLY_TICK_SEC, NodeEconomy, NodeSpatial,
+    NodeUtilitySnapshot, SimClock, SimError, SurfaceLogisticsGraph, TrialStage,
+    UtilitySolverConfig, UtilityStepTelemetry, build_simulation_world, step_ephemeris,
+    step_hourly_utilities,
 };
 use sim_data::{BalanceCatalog, EARTH_ID, Earth32kSeedBundle, hydrate_earth_32k_world};
+
+use crate::logistics_cache::{
+    LogisticsOverlayCache, NodeLogisticsSnapshot, apply_graph_to_node_snapshots,
+    ensure_earth_logistics_len, extract_logistics_overlay,
+};
 
 /// Maximum hourly utility solver sub-steps executed during a single render frame.
 pub const MAX_UTILITY_STEPS_PER_FRAME: u32 = 24;
@@ -28,6 +34,11 @@ enum WorldOp<'a> {
     },
     ReadEarthUtility {
         out: &'a mut Vec<NodeUtilitySnapshot>,
+        populated: &'a mut bool,
+    },
+    ReadEarthLogistics {
+        overlay: &'a mut LogisticsOverlayCache,
+        node_snapshots: &'a mut Vec<NodeLogisticsSnapshot>,
         populated: &'a mut bool,
     },
 }
@@ -60,15 +71,12 @@ impl SimWorldHandle {
     ) -> Self {
         let count = bodies.len();
         let mut world = match bundle {
-            Some(b) => match BalanceCatalog::load_embedded(TrialStage::Trial1b)
+            Some(b) => BalanceCatalog::load_embedded(TrialStage::Trial1b)
                 .and_then(|cat| hydrate_earth_32k_world(b, &cat))
-            {
-                Ok(hydrated) => hydrated,
-                Err(err) => {
+                .unwrap_or_else(|err| {
                     log::warn!("Earth 32k hydration failed, using ephemeris fallback: {err}");
                     build_simulation_world(bodies)
-                }
-            },
+                }),
             None => build_simulation_world(bodies),
         };
         let has_utility_solver = world.contains_resource::<UtilitySolverConfig>();
@@ -99,11 +107,8 @@ impl SimWorldHandle {
                     *result = Ok(0);
                     return;
                 }
-                let next_sim = world.resource::<SimClock>().sim_time_sec;
-                let sub_steps = advance_hourly_accumulator(
-                    &mut hourly_accum_sec,
-                    (next_sim - prev_sim).max(0.0),
-                );
+                let dt = (world.resource::<SimClock>().sim_time_sec - prev_sim).max(0.0);
+                let sub_steps = advance_hourly_accumulator(&mut hourly_accum_sec, dt);
                 for _ in 0..sub_steps {
                     if let Err(err) = step_hourly_utilities(&mut world) {
                         *result = Err(err);
@@ -119,20 +124,39 @@ impl SimWorldHandle {
             }
             WorldOp::ReadPositions { out } => {
                 out.clear();
-                let mut query = world.query::<(&AstroNode, &AstroPosition)>();
-                for (node, pos) in query.iter(&world) {
-                    out.push((node.id, *pos));
-                }
+                let mut q = world.query::<(&AstroNode, &AstroPosition)>();
+                out.extend(q.iter(&world).map(|(n, p)| (n.id, *p)));
             }
             WorldOp::ReadEarthUtility { out, populated } => {
-                if let Some(telemetry) = world.get_resource::<UtilityStepTelemetry>()
-                    && let Some(nodes) = telemetry.body_nodes.get(&EARTH_ID)
-                {
-                    out.clone_from(nodes);
-                    *populated = true;
-                } else {
-                    *populated = false;
+                *populated = world
+                    .get_resource::<UtilityStepTelemetry>()
+                    .and_then(|t| t.body_nodes.get(&EARTH_ID))
+                    .is_some_and(|nodes| {
+                        out.clone_from(nodes);
+                        true
+                    });
+            }
+            WorldOp::ReadEarthLogistics { overlay, node_snapshots, populated } => {
+                let mut has_any = false;
+                ensure_earth_logistics_len(node_snapshots);
+                let mut q = world.query::<(&NodeSpatial, &NodeEconomy)>();
+                for (spatial, econ) in q.iter(&world) {
+                    if spatial.id.body_id == EARTH_ID
+                        && let Some(slot) = node_snapshots.get_mut(spatial.id.node_index as usize)
+                    {
+                        slot.set_from_economy(econ);
+                        has_any = true;
+                    }
                 }
+                if let Some(graph) = world.get_resource::<SurfaceLogisticsGraph>() {
+                    extract_logistics_overlay(graph, overlay);
+                    apply_graph_to_node_snapshots(graph, node_snapshots);
+                    has_any = true;
+                }
+                if !has_any {
+                    node_snapshots.clear();
+                }
+                *populated = has_any;
             }
         });
 
@@ -205,6 +229,21 @@ impl SimWorldHandle {
         let mut populated = false;
         (self.driver)(WorldOp::ReadEarthUtility {
             out,
+            populated: &mut populated,
+        });
+        populated
+    }
+
+    /// Syncs Earth `LogisticsOverlayCache` and per-node `NodeLogisticsSnapshot`s from ECS state.
+    pub fn read_earth_logistics_snapshots(
+        &mut self,
+        overlay: &mut LogisticsOverlayCache,
+        node_snapshots: &mut Vec<NodeLogisticsSnapshot>,
+    ) -> bool {
+        let mut populated = false;
+        (self.driver)(WorldOp::ReadEarthLogistics {
+            overlay,
+            node_snapshots,
             populated: &mut populated,
         });
         populated

@@ -13,6 +13,7 @@ use sim_data::{
 };
 
 use crate::lenses::{CountryLabel, EarthNodeMeta, EarthTelemetryCache};
+use crate::logistics_cache::LogisticsOverlayCache;
 use crate::scene::{BodyCache, BodySnapshot};
 use crate::spatial_grid::BodySpatialGrid;
 
@@ -132,6 +133,8 @@ pub fn build_hydrated_earth_telemetry(
         node_meta,
         utility_snapshots: Vec::new(),
         country_labels,
+        logistics: LogisticsOverlayCache::default(),
+        node_logistics: Vec::new(),
     }
 }
 
@@ -156,6 +159,8 @@ pub fn build_fallback_earth_telemetry(earth_seed: Option<&EarthSeed>) -> EarthTe
         node_meta,
         utility_snapshots: Vec::new(),
         country_labels: HashMap::new(),
+        logistics: LogisticsOverlayCache::default(),
+        node_logistics: Vec::new(),
     }
 }
 

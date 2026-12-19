@@ -18,7 +18,7 @@ use crate::input::PointerController;
 use crate::lenses::next_lens;
 use crate::picking::{PickConfig, PickTarget, pick_scene};
 use crate::scene::SceneState;
-use crate::scene_render::build_draw_lists;
+use crate::scene_render::{OverlayVisibility, build_draw_lists};
 
 /// Top-level native client state uniting `sim_core` ECS world, RTE camera, picking, and HUD.
 #[derive(Debug)]
@@ -90,6 +90,8 @@ impl ClientApp {
         if let Some(lens) = actions.set_lens {
             self.hud.lens = lens;
         }
+        self.hud
+            .apply_overlay_toggles(actions.toggle_corridors, actions.toggle_chokepoints);
         if let Some(body_id) = actions.focus_body {
             self.focus_body(body_id, true);
             self.hud.selected = Some(PickTarget::AstroBeacon(body_id));
@@ -103,6 +105,8 @@ impl ClientApp {
         match key_event.physical_key {
             PhysicalKey::Code(KeyCode::Space) => self.scene.toggle_pause(),
             PhysicalKey::Code(KeyCode::KeyL) => self.toggle_lens(),
+            PhysicalKey::Code(KeyCode::KeyC) => self.hud.apply_overlay_toggles(true, false),
+            PhysicalKey::Code(KeyCode::KeyK) => self.hud.apply_overlay_toggles(false, true),
             PhysicalKey::Code(KeyCode::KeyR) => self.focus_body(self.camera.focus_body, true),
             PhysicalKey::Code(KeyCode::Tab) => self.cycle_focus_body(),
             _ => {}
@@ -176,6 +180,10 @@ impl ClientApp {
             &self.camera,
             viewport_px,
             self.hud.lens,
+            OverlayVisibility {
+                show_corridors: self.hud.show_corridors,
+                show_chokepoints: self.hud.show_chokepoints,
+            },
             self.hud.hovered,
             self.hud.selected,
         );
