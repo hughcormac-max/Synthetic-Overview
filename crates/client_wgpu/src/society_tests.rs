@@ -155,6 +155,8 @@ fn org_button_and_key_o_toggle_org_panel_and_cycle_across_org_kinds() {
     let mut node_cohorts = Vec::new();
     let mut org_snaps = Vec::new();
     let mut macro_snap = None;
+    let mut agents_out = Vec::new();
+    let mut gov_snap = None;
     sync_earth_society_from_iter(
         std::iter::empty(),
         orgs_raw.iter(),
@@ -163,6 +165,8 @@ fn org_button_and_key_o_toggle_org_panel_and_cycle_across_org_kinds() {
         &mut node_cohorts,
         &mut org_snaps,
         &mut macro_snap,
+        &mut agents_out,
+        &mut gov_snap,
     );
     assert_eq!(org_snaps.len(), 4);
     assert!(macro_snap.is_none());
@@ -324,6 +328,8 @@ fn build_rollup_test_snapshots() -> (Vec<NodeCohortSnapshot>, Vec<OrgInspectorSn
     let mut node_cohorts = Vec::new();
     let mut org_snaps = Vec::new();
     let mut macro_snap = None;
+    let mut agents_out = Vec::new();
+    let mut gov_snap = None;
     assert!(sync_earth_society_from_iter(
         nodes.into_iter(),
         orgs_raw.iter(),
@@ -332,6 +338,8 @@ fn build_rollup_test_snapshots() -> (Vec<NodeCohortSnapshot>, Vec<OrgInspectorSn
         &mut node_cohorts,
         &mut org_snaps,
         &mut macro_snap,
+        &mut agents_out,
+        &mut gov_snap,
     ));
     (node_cohorts, org_snaps)
 }
@@ -433,9 +441,12 @@ fn sync_society_prefers_nation_org_rollups_and_surfaces_macro_telemetry() {
     };
 
     let (mut node_cohorts, mut org_snaps, mut macro_snap) = (Vec::new(), Vec::new(), None);
+    let (mut agents_out, mut gov_snap) = (Vec::new(), None);
     let resources = SocietySolverResources {
         nation_rollups: Some(&rollups),
         macro_summary: Some(&summary),
+        suborg_divergence: None,
+        governance_summary: None,
     };
     assert!(sync_earth_society_from_iter(
         std::iter::empty(),
@@ -445,6 +456,8 @@ fn sync_society_prefers_nation_org_rollups_and_surfaces_macro_telemetry() {
         &mut node_cohorts,
         &mut org_snaps,
         &mut macro_snap,
+        &mut agents_out,
+        &mut gov_snap,
     ));
 
     let snap = macro_snap.expect("macro summary populated");
@@ -638,4 +651,184 @@ fn build_minimal_bundle(earth_seed: EarthSeed) -> Earth32kSeedBundle {
         world_seed,
         countries,
     }
+}
+
+#[test]
+fn pair_matrix_number_and_axis_metadata_match_canonical_layout() {
+    use std::collections::HashSet;
+    use sim_core::{COHORT_AXIS_BUCKETS, CohortAxis};
+    use crate::ui::types::{
+        IDEOLOGY_AXIS_LABELS, cohort_axis_bucket_labels, cohort_axis_name, cohort_axis_short_tag,
+        pair_matrix_number,
+    };
+
+    for axis in CohortAxis::ALL {
+        assert!(!cohort_axis_name(axis).is_empty());
+        assert!(!cohort_axis_short_tag(axis).is_empty());
+        assert_eq!(cohort_axis_bucket_labels(axis).len(), COHORT_AXIS_BUCKETS[axis.index()]);
+        assert_eq!(pair_matrix_number(axis, axis), None);
+    }
+    assert_eq!(IDEOLOGY_AXIS_LABELS.len(), 6);
+
+    let mut seen = HashSet::new();
+    for (i, &a) in CohortAxis::ALL.iter().enumerate() {
+        for &b in &CohortAxis::ALL[i + 1..] {
+            let num = pair_matrix_number(a, b).expect("distinct axes");
+            assert_eq!(pair_matrix_number(b, a), Some(num));
+            assert!((1..=45).contains(&num));
+            assert!(seen.insert(num), "duplicate matrix number {num}");
+        }
+    }
+    assert_eq!(seen.len(), 45);
+    assert_eq!(pair_matrix_number(CohortAxis::EmploymentStatus, CohortAxis::Sector), Some(1));
+    assert_eq!(pair_matrix_number(CohortAxis::Sector, CohortAxis::CivicAttitude), Some(13));
+    assert_eq!(pair_matrix_number(CohortAxis::Qualification, CohortAxis::Education), Some(18));
+    assert_eq!(pair_matrix_number(CohortAxis::Wealth, CohortAxis::CivicAttitude), Some(31));
+    assert_eq!(pair_matrix_number(CohortAxis::LegalStatus, CohortAxis::CivicAttitude), Some(38));
+    assert_eq!(pair_matrix_number(CohortAxis::LegalStatus, CohortAxis::CulturalIntegration), Some(45));
+}
+
+#[test]
+fn sync_society_builds_interlocking_agent_seats_hierarchy_and_governance_summary() {
+    use sim_core::{DivergenceStatus, GovernanceStepSummary, SubOrgDivergenceRecord, SubOrgDivergenceState};
+
+    let agents = [make_agent(9, "Marcus Chen"), make_agent(3, "Aria Patel")];
+    let mut sub = make_org(
+        30, None, "Grid Division", OrganisationKind::SubOrg,
+        vec![GovernanceSeat {
+            domain: SeatDomain::OperationsIndustry,
+            power_weight: 1.0,
+            occupant: Some(AgentId(3)),
+            selector_source: SelectorSource::HierarchicalAppointment,
+        }],
+    );
+    sub.parent_org_id = Some(OrganisationId(1));
+    let nation = make_org(
+        1, Some(*b"USA"), "United States", OrganisationKind::NationState,
+        vec![
+            GovernanceSeat {
+                domain: SeatDomain::Executive,
+                power_weight: 0.6,
+                occupant: Some(AgentId(3)),
+                selector_source: SelectorSource::CohortMandate,
+            },
+            GovernanceSeat {
+                domain: SeatDomain::TreasuryFinance,
+                power_weight: 0.4,
+                occupant: Some(AgentId(9)),
+                selector_source: SelectorSource::EquityMandate,
+            },
+        ],
+    );
+    let orgs_raw = [sub, nation];
+    let cohort = make_cohort(
+        100_000, [0.05, 0.75, 0.20], [0.125; 8], [0.2; 5], [0.2; 5], [0.2; 5], [0.2; 5],
+    );
+    let soc = make_society_node(Some(OrganisationId(1)), cohort);
+    let nodes = [(SurfaceNodeId { body_id: EARTH_ID, node_index: 0 }, &soc, None)];
+
+    let mut div_state = SubOrgDivergenceState::default();
+    div_state.by_org.insert(
+        OrganisationId(30),
+        SubOrgDivergenceRecord {
+            status: DivergenceStatus::Frictional,
+            divergence_score: 0.72,
+            locked_until_day: 95,
+        },
+    );
+    let gov_summary = GovernanceStepSummary {
+        day: 5,
+        orgs_updated: 2,
+        builds_queued: 1,
+        fleet_upgrades: 2,
+        welfare_credits_disbursed: 1.5e7,
+        frictional_suborgs: 1,
+        autonomous_suborgs: 0,
+        ..GovernanceStepSummary::default()
+    };
+    let resources = SocietySolverResources {
+        nation_rollups: None,
+        macro_summary: None,
+        suborg_divergence: Some(&div_state),
+        governance_summary: Some(&gov_summary),
+    };
+    let (mut node_cohorts, mut org_snaps, mut macro_snap) = (Vec::new(), Vec::new(), None);
+    let (mut agents_out, mut gov_out) = (Vec::new(), None);
+    assert!(sync_earth_society_from_iter(
+        nodes.into_iter(),
+        orgs_raw.iter(),
+        agents.iter(),
+        resources,
+        &mut node_cohorts,
+        &mut org_snaps,
+        &mut macro_snap,
+        &mut agents_out,
+        &mut gov_out,
+    ));
+
+    assert_eq!(agents_out.len(), 2);
+    assert_eq!(agents_out[0].id, AgentId(3));
+    assert_eq!(agents_out[1].id, AgentId(9));
+    assert_eq!(agents_out[0].seats.len(), 2);
+    assert_eq!(agents_out[0].seats[0].org_id, OrganisationId(1));
+    assert!(agents_out[0].seats[0].is_proposer);
+    assert_eq!(agents_out[0].seats[1].org_id, OrganisationId(30));
+    assert!(agents_out[0].seats[1].is_proposer);
+    assert_eq!(agents_out[1].seats.len(), 1);
+    assert!(!agents_out[1].seats[0].is_proposer);
+
+    let usa = org_snaps.iter().find(|o| o.id == OrganisationId(1)).expect("USA");
+    assert_eq!(usa.child_org_ids, vec![OrganisationId(30)]);
+    assert_eq!(usa.owned_node_count, 1);
+    let grid = org_snaps.iter().find(|o| o.id == OrganisationId(30)).expect("SubOrg");
+    assert_eq!(grid.parent_org_id, Some(OrganisationId(1)));
+    assert_eq!(grid.divergence.map(|d| d.status), Some(DivergenceStatus::Frictional));
+
+    let gsnap = gov_out.expect("governance summary");
+    assert_eq!(gsnap.day, 5);
+    assert_eq!(gsnap.frictional_suborgs, 1);
+    assert_eq!(gsnap.builds_queued, 1);
+}
+
+#[test]
+fn on_demand_detail_cache_does_not_alter_simulation_state_hash() {
+    use crate::telemetry_detail::MatrixTarget;
+
+    let base_scene = SceneState::new();
+    let Some(earth_seed) = base_scene.earth_seed else {
+        return;
+    };
+    let bundle = build_minimal_bundle(earth_seed);
+    let mut scene = SceneState::from_earth_bundle(Some(&bundle));
+    let hash_before = scene.compute_state_hash();
+
+    let inhabited_idx = bundle
+        .world_seed
+        .records
+        .iter()
+        .position(|r| r.population > 0)
+        .expect("at least one inhabited node") as u32;
+    let node_id = SurfaceNodeId { body_id: EARTH_ID, node_index: inhabited_idx };
+    let org_id = scene.earth_telemetry.orgs[0].id;
+
+    let grid = scene.ensure_cohort_grid_detail(MatrixTarget::SurfaceNode(node_id)).expect("node grid");
+    assert!(grid.total_headcount > 0);
+    assert!(scene.cached_cohort_grid_detail().is_some());
+
+    let org_grid = scene.ensure_cohort_grid_detail(MatrixTarget::Organisation(org_id)).expect("org grid");
+    assert!(org_grid.total_headcount > 0);
+
+    let node_econ = scene.ensure_node_economy_detail(node_id).expect("node econ");
+    assert_eq!(node_econ.node_id, node_id);
+    assert!(scene.cached_node_economy_detail().is_some());
+
+    let org_econ = scene.ensure_org_economy_summary(org_id).expect("org econ");
+    assert_eq!(org_econ.org_id, org_id);
+    assert!(scene.cached_org_economy_summary().is_some());
+
+    let org_detail = scene.ensure_org_detail(org_id).expect("org detail");
+    assert_eq!(org_detail.org_id, org_id);
+    assert!(scene.cached_org_detail().is_some());
+
+    assert_eq!(scene.compute_state_hash(), hash_before);
 }

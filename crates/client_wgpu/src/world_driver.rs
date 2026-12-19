@@ -1,10 +1,13 @@
+use std::collections::HashMap;
 use std::fmt;
 
 use sim_core::{
-    Agent, AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig, GovernanceSolverConfig,
-    HOURLY_TICK_SEC, LogisticsSolverConfig, MacroSolverConfig, MacroStepSummary, NationOrgRollups,
-    NodeEconomy, NodeSociety, NodeSpatial, NodeUtilitySnapshot, Organisation, SimClock, SimError,
-    SocietySolverConfig, SurfaceLogisticsGraph, TrialStage, UtilitySolverConfig,
+    Agent, AssetStack, AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig,
+    GovernanceSolverConfig, GovernanceStepSummary, HOURLY_TICK_SEC, LogisticsSolverConfig,
+    MacroSolverConfig, MacroStepSummary, NationOrgRollups, NodeEconomy, NodeInfrastructure,
+    NodeSociety, NodeSpatial, NodeUtilitySnapshot, OperatingPermitTable, Organisation,
+    OrganisationId, ScalarFleetPool, SimClock, SimError, SocietySolverConfig,
+    SubOrgDivergenceState, SurfaceLogisticsGraph, SurfaceNodeId, TrialStage, UtilitySolverConfig,
     UtilityStepTelemetry, build_simulation_world, compute_world_state_hash, step_daily_economy,
     step_daily_governance, step_daily_logistics, step_daily_macro, step_daily_society,
     step_ephemeris, step_hourly_utilities,
@@ -17,6 +20,11 @@ use crate::logistics_cache::{
 use crate::society_cache::{
     MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot, SocietySolverResources,
     sync_earth_society_from_iter,
+};
+use crate::telemetry_detail::{
+    AgentCardSnapshot, CohortGridSnapshot, GovernanceSummarySnapshot, MatrixTarget,
+    NodeEconomyDetail, OrgDetail, OrgEconomySummary, read_cohort_grid_from_world,
+    read_node_economy_from_world, read_org_detail_from_world, read_org_economy_from_world,
 };
 
 /// Maximum hourly utility solver sub-steps executed during a single render frame.
@@ -60,7 +68,25 @@ enum WorldOp<'a> {
         node_cohorts: &'a mut Vec<NodeCohortSnapshot>,
         orgs: &'a mut Vec<OrgInspectorSnapshot>,
         macro_summary: &'a mut Option<MacroSummarySnapshot>,
+        agents: &'a mut Vec<AgentCardSnapshot>,
+        governance_summary: &'a mut Option<GovernanceSummarySnapshot>,
         populated: &'a mut bool,
+    },
+    ReadCohortGridDetail {
+        target: MatrixTarget,
+        out: &'a mut Option<CohortGridSnapshot>,
+    },
+    ReadNodeEconomyDetail {
+        node_id: SurfaceNodeId,
+        out: &'a mut Option<NodeEconomyDetail>,
+    },
+    ReadOrgEconomySummary {
+        org_id: OrganisationId,
+        out: &'a mut Option<OrgEconomySummary>,
+    },
+    ReadOrgDetail {
+        org_id: OrganisationId,
+        out: &'a mut Option<OrgDetail>,
     },
     ComputeStateHash {
         out: &'a mut u64,
@@ -138,6 +164,75 @@ macro_rules! step_world_tick {
     }};
 }
 
+macro_rules! dispatch_society_and_detail {
+    ($world:expr, $op:expr) => {
+        match $op {
+            WorldOp::ReadEarthSociety {
+                node_cohorts, orgs, macro_summary, agents, governance_summary, populated,
+            } => {
+                let mut q_nodes = $world.query::<(&NodeSpatial, &NodeSociety, Option<&NodeEconomy>)>();
+                let mut q_orgs = $world.query::<&Organisation>();
+                let mut q_agents = $world.query::<&Agent>();
+                let resources = SocietySolverResources {
+                    nation_rollups: $world.get_resource::<NationOrgRollups>(),
+                    macro_summary: $world.get_resource::<MacroStepSummary>(),
+                    suborg_divergence: $world.get_resource::<SubOrgDivergenceState>(),
+                    governance_summary: $world.get_resource::<GovernanceStepSummary>(),
+                };
+                *populated = sync_earth_society_from_iter(
+                    q_nodes.iter(&$world).map(|(s, soc, econ)| (s.id, soc, econ)),
+                    q_orgs.iter(&$world), q_agents.iter(&$world), resources,
+                    node_cohorts, orgs, macro_summary, agents, governance_summary,
+                );
+            }
+            WorldOp::ReadCohortGridDetail { target, out } => {
+                let mut q_orgs = $world.query::<&Organisation>();
+                let mut q_nodes = $world.query::<(&NodeSpatial, &NodeSociety)>();
+                let org_names: HashMap<OrganisationId, &str> = q_orgs.iter(&$world).map(|o| (o.id, o.name.as_str())).collect();
+                *out = read_cohort_grid_from_world(
+                    target, q_nodes.iter(&$world).map(|(s, soc)| (s.id, soc)),
+                    &org_names, $world.get_resource::<NationOrgRollups>(),
+                );
+            }
+            WorldOp::ReadNodeEconomyDetail { node_id, out } => {
+                let mut q_orgs = $world.query::<&Organisation>();
+                let mut q_nodes = $world.query::<(&NodeSpatial, &NodeEconomy, Option<&NodeSociety>, Option<&NodeInfrastructure>)>();
+                let mut q_stacks = $world.query::<&AssetStack>();
+                let org_names: HashMap<OrganisationId, &str> = q_orgs.iter(&$world).map(|o| (o.id, o.name.as_str())).collect();
+                *out = read_node_economy_from_world(
+                    node_id, q_nodes.iter(&$world).map(|(s, e, soc, inf)| (s.id, e, soc, inf)),
+                    q_stacks.iter(&$world), &org_names,
+                );
+            }
+            WorldOp::ReadOrgEconomySummary { org_id, out } => {
+                let mut q_orgs = $world.query::<&Organisation>();
+                let mut q_nodes = $world.query::<(&NodeEconomy, Option<&NodeSociety>)>();
+                let mut q_stacks = $world.query::<&AssetStack>();
+                let org_names: HashMap<OrganisationId, &str> = q_orgs.iter(&$world).map(|o| (o.id, o.name.as_str())).collect();
+                *out = read_org_economy_from_world(org_id, q_nodes.iter(&$world), q_stacks.iter(&$world), &org_names);
+            }
+            WorldOp::ReadOrgDetail { org_id, out } => {
+                let mut q_orgs = $world.query::<&Organisation>();
+                let mut q_agents = $world.query::<&Agent>();
+                let mut q_nodes = $world.query::<&NodeSociety>();
+                let mut q_stacks = $world.query::<&AssetStack>();
+                let mut q_fleets = $world.query::<&ScalarFleetPool>();
+                let orgs_list: Vec<&Organisation> = q_orgs.iter(&$world).collect();
+                let org_names: HashMap<OrganisationId, &str> = orgs_list.iter().map(|o| (o.id, o.name.as_str())).collect();
+                let agent_names: HashMap<_, &str> = q_agents.iter(&$world).map(|a| (a.id, a.name.as_str())).collect();
+                let owned_count = q_nodes.iter(&$world).filter(|s| s.sovereign_org_id == Some(org_id)).count() as u32;
+                *out = read_org_detail_from_world(
+                    org_id, &orgs_list, &org_names, &agent_names,
+                    $world.get_resource::<SubOrgDivergenceState>(),
+                    $world.get_resource::<OperatingPermitTable>(),
+                    owned_count, q_stacks.iter(&$world), q_fleets.iter(&$world),
+                );
+            }
+            _ => unreachable!("non-detail WorldOp passed to dispatch_society_and_detail"),
+        }
+    };
+}
+
 impl SimWorldHandle {
     /// Creates a live simulation world, hydrating Earth 32k when `bundle` is provided
     /// and gracefully falling back to ephemeris-only `bodies` otherwise.
@@ -203,29 +298,11 @@ impl SimWorldHandle {
                     node_snapshots,
                 );
             }
-            WorldOp::ReadEarthSociety {
-                node_cohorts,
-                orgs,
-                macro_summary,
-                populated,
-            } => {
-                let mut q_nodes = world.query::<(&NodeSpatial, &NodeSociety, Option<&NodeEconomy>)>();
-                let mut q_orgs = world.query::<&Organisation>();
-                let mut q_agents = world.query::<&Agent>();
-                let resources = SocietySolverResources {
-                    nation_rollups: world.get_resource::<NationOrgRollups>(),
-                    macro_summary: world.get_resource::<MacroStepSummary>(),
-                };
-                *populated = sync_earth_society_from_iter(
-                    q_nodes.iter(&world).map(|(s, soc, econ)| (s.id, soc, econ)),
-                    q_orgs.iter(&world),
-                    q_agents.iter(&world),
-                    resources,
-                    node_cohorts,
-                    orgs,
-                    macro_summary,
-                );
-            }
+            op @ (WorldOp::ReadEarthSociety { .. }
+            | WorldOp::ReadCohortGridDetail { .. }
+            | WorldOp::ReadNodeEconomyDetail { .. }
+            | WorldOp::ReadOrgEconomySummary { .. }
+            | WorldOp::ReadOrgDetail { .. }) => dispatch_society_and_detail!(world, op),
             WorldOp::ComputeStateHash { out } => {
                 *out = compute_world_state_hash(&mut world);
             }
@@ -348,21 +425,53 @@ impl SimWorldHandle {
         populated
     }
 
-    /// Syncs Earth `NodeCohortSnapshot`s, `OrgInspectorSnapshot`s, and `MacroSummarySnapshot`.
+    /// Syncs Earth node cohorts, org snapshots, interlocking agent cards, and macro/gov summaries.
     pub fn read_earth_society_snapshots(
         &mut self,
         node_cohorts: &mut Vec<NodeCohortSnapshot>,
         orgs: &mut Vec<OrgInspectorSnapshot>,
         macro_summary: &mut Option<MacroSummarySnapshot>,
+        agents: &mut Vec<AgentCardSnapshot>,
+        governance_summary: &mut Option<GovernanceSummarySnapshot>,
     ) -> bool {
         let mut populated = false;
         (self.driver)(WorldOp::ReadEarthSociety {
             node_cohorts,
             orgs,
             macro_summary,
+            agents,
+            governance_summary,
             populated: &mut populated,
         });
         populated
+    }
+
+    /// Reads one full `CohortGridSnapshot` on demand for a surface node or organisation.
+    pub fn read_cohort_grid_detail(&mut self, target: MatrixTarget) -> Option<CohortGridSnapshot> {
+        let mut out = None;
+        (self.driver)(WorldOp::ReadCohortGridDetail { target, out: &mut out });
+        out
+    }
+
+    /// Reads full economic, stockpile, infrastructure, and asset detail for one `SurfaceNode`.
+    pub fn read_node_economy_detail(&mut self, node_id: SurfaceNodeId) -> Option<NodeEconomyDetail> {
+        let mut out = None;
+        (self.driver)(WorldOp::ReadNodeEconomyDetail { node_id, out: &mut out });
+        out
+    }
+
+    /// Reads aggregated economic, stockpile, cash, and asset counts for one `Organisation`.
+    pub fn read_org_economy_summary(&mut self, org_id: OrganisationId) -> Option<OrgEconomySummary> {
+        let mut out = None;
+        (self.driver)(WorldOp::ReadOrgEconomySummary { org_id, out: &mut out });
+        out
+    }
+
+    /// Reads extended hierarchy, divergence, equity, permit, and footprint detail for one org.
+    pub fn read_org_detail(&mut self, org_id: OrganisationId) -> Option<OrgDetail> {
+        let mut out = None;
+        (self.driver)(WorldOp::ReadOrgDetail { org_id, out: &mut out });
+        out
     }
 
     /// Computes the canonical deterministic FNV-1a hash of the live `sim_core` ECS world.

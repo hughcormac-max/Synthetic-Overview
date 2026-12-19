@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use glam::{DQuat, DVec3, Vec2};
 use sim_core::{
-    AstroNode, AstroNodeId, BodyKind, HOURLY_TICK_SEC, SimClock, SimError, body_orientation,
+    AstroNode, AstroNodeId, BodyKind, HOURLY_TICK_SEC, OrganisationId, SimClock, SimError,
+    SurfaceNodeId, body_orientation,
 };
 use sim_data::{Earth32kSeedBundle, EarthSeed, SUN_ID, first_pass_solar_system};
 
@@ -15,6 +16,10 @@ use crate::scene_load::{
     load_earth_32k_bundle_if_present, load_earth_seed_if_present,
 };
 use crate::spatial_grid::BodySpatialGrid;
+use crate::telemetry_detail::{
+    CohortGridSnapshot, MatrixTarget, NodeEconomyDetail, OnDemandDetailCache, OrgDetail,
+    OrgEconomySummary,
+};
 use crate::world_driver::SimWorldHandle;
 
 /// Precomputed static surface-node lattice, progressive LOD order, and orbit samples for one body.
@@ -49,6 +54,7 @@ pub struct SceneState {
     pub id_to_index: HashMap<AstroNodeId, usize>,
     pub earth_seed: Option<EarthSeed>,
     pub earth_telemetry: EarthTelemetryCache,
+    on_demand: OnDemandDetailCache,
     utility_sync_epoch: u64,
     daily_sync_epoch: u64,
 }
@@ -87,6 +93,7 @@ impl SceneState {
             id_to_index,
             earth_seed,
             earth_telemetry,
+            on_demand: OnDemandDetailCache::default(),
             utility_sync_epoch: 0,
             daily_sync_epoch: 0,
         };
@@ -142,7 +149,6 @@ impl SceneState {
         self.world.utility_step_epoch()
     }
 
-    #[cfg(test)]
     pub fn daily_step_epoch(&self) -> u64 {
         self.world.daily_step_epoch()
     }
@@ -316,12 +322,70 @@ impl SceneState {
         );
     }
 
-    /// Refreshes Earth's per-node `CohortGrid` snapshots, `Organisation` caches, and macro summary.
+    /// Refreshes Earth's per-node `CohortGrid` snapshots, `Organisation` caches, and summaries.
     pub fn sync_society_telemetry(&mut self) {
         self.world.read_earth_society_snapshots(
             &mut self.earth_telemetry.node_cohorts,
             &mut self.earth_telemetry.orgs,
             &mut self.earth_telemetry.macro_summary,
+            &mut self.earth_telemetry.agents,
+            &mut self.earth_telemetry.governance_summary,
         );
+    }
+
+    /// Ensures the cached `CohortGridSnapshot` matches `(target, daily_step_epoch)`.
+    pub fn ensure_cohort_grid_detail(&mut self, target: MatrixTarget) -> Option<&CohortGridSnapshot> {
+        let epoch = self.world.daily_step_epoch();
+        if !self.on_demand.matches_cohort_grid(target, epoch) {
+            let snap = self.world.read_cohort_grid_detail(target)?;
+            self.on_demand.store_cohort_grid(target, epoch, snap);
+        }
+        self.on_demand.cohort_grid()
+    }
+
+    /// Ensures the cached `NodeEconomyDetail` matches `(node_id, daily_step_epoch)`.
+    pub fn ensure_node_economy_detail(&mut self, node_id: SurfaceNodeId) -> Option<&NodeEconomyDetail> {
+        let epoch = self.world.daily_step_epoch();
+        if !self.on_demand.matches_node_economy(node_id, epoch) {
+            let snap = self.world.read_node_economy_detail(node_id)?;
+            self.on_demand.store_node_economy(node_id, epoch, snap);
+        }
+        self.on_demand.node_economy()
+    }
+
+    /// Ensures the cached `OrgEconomySummary` matches `(org_id, daily_step_epoch)`.
+    pub fn ensure_org_economy_summary(&mut self, org_id: OrganisationId) -> Option<&OrgEconomySummary> {
+        let epoch = self.world.daily_step_epoch();
+        if !self.on_demand.matches_org_economy(org_id, epoch) {
+            let snap = self.world.read_org_economy_summary(org_id)?;
+            self.on_demand.store_org_economy(org_id, epoch, snap);
+        }
+        self.on_demand.org_economy()
+    }
+
+    /// Ensures the cached `OrgDetail` matches `(org_id, daily_step_epoch)`.
+    pub fn ensure_org_detail(&mut self, org_id: OrganisationId) -> Option<&OrgDetail> {
+        let epoch = self.world.daily_step_epoch();
+        if !self.on_demand.matches_org_detail(org_id, epoch) {
+            let snap = self.world.read_org_detail(org_id)?;
+            self.on_demand.store_org_detail(org_id, epoch, snap);
+        }
+        self.on_demand.org_detail()
+    }
+
+    pub fn cached_cohort_grid_detail(&self) -> Option<&CohortGridSnapshot> {
+        self.on_demand.cohort_grid()
+    }
+
+    pub fn cached_node_economy_detail(&self) -> Option<&NodeEconomyDetail> {
+        self.on_demand.node_economy()
+    }
+
+    pub fn cached_org_economy_summary(&self) -> Option<&OrgEconomySummary> {
+        self.on_demand.org_economy()
+    }
+
+    pub fn cached_org_detail(&self) -> Option<&OrgDetail> {
+        self.on_demand.org_detail()
     }
 }
