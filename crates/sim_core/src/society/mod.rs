@@ -1,7 +1,11 @@
 //! Node-Primary `CohortGrid` demographics, decoupled cultural affinity matrix,
 //! and crystallized 10-coordinate magnetic grain `Agent` components.
 
+mod alloc;
+mod clique;
 pub mod cohort_grid;
+mod max_flow;
+pub mod transfers;
 
 use bevy_ecs::prelude::{Component, Resource};
 use serde::{Deserialize, Serialize};
