@@ -7,6 +7,7 @@ use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
 use crate::hud::{HudActions, HudState};
+use crate::radar_hud::RadarHudView;
 use crate::renderer::{FrameDrawLists, SceneRenderer};
 use crate::scene::SceneState;
 
@@ -135,6 +136,18 @@ impl GpuSession {
         scene: &SceneState,
         camera_dist_km: f64,
     ) -> HudActions {
+        self.render_frame_with_radar(draw_lists, hud, scene, camera_dist_km, None)
+    }
+
+    /// Renders the 3D scene, optional Radar Mode reticle, and monotone `egui` HUD overlay.
+    pub fn render_frame_with_radar(
+        &mut self,
+        draw_lists: &FrameDrawLists,
+        hud: &mut HudState,
+        scene: &SceneState,
+        camera_dist_km: f64,
+        radar: Option<&RadarHudView<'_>>,
+    ) -> HudActions {
         let mut actions = HudActions::default();
         let (surface_texture, needs_reconfigure) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex) => (tex, false),
@@ -153,7 +166,7 @@ impl GpuSession {
         let raw_input = self.egui_state.take_egui_input(&self.window);
         let clock = scene.clock();
         let mut full_output = self.egui_ctx.run_ui(raw_input, |ui| {
-            actions = hud.draw(ui, clock, camera_dist_km, scene);
+            actions = hud.draw_with_radar(ui, clock, camera_dist_km, scene, radar);
         });
         self.egui_state
             .handle_platform_output(&self.window, full_output.platform_output);

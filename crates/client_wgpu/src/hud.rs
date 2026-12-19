@@ -10,6 +10,7 @@ use sim_core::{AstroNodeId, BodyKind, SimClock, TelemetryLens};
 use crate::lenses::LENS_BUTTONS;
 use crate::org_panel::{ORG_PANEL_WIDTH, OrgPanelState, draw_org_panel};
 use crate::picking::PickTarget;
+use crate::radar_hud::{RadarHudView, draw_radar_reticle, format_radar_footer_line};
 use crate::scene::SceneState;
 use crate::scene_inspect::{TargetTelemetry, inspect_target};
 use crate::time_fmt::{format_distance_km, format_sim_utc};
@@ -46,6 +47,7 @@ pub struct HudState {
 }
 
 /// User actions emitted by the HUD for `ClientApp` to apply cleanly.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct HudActions {
     pub toggle_pause: bool,
@@ -54,6 +56,8 @@ pub struct HudActions {
     pub toggle_corridors: bool,
     pub toggle_chokepoints: bool,
     pub focus_body: Option<AstroNodeId>,
+    pub toggle_radar: bool,
+    pub align_north: bool,
 }
 
 impl HudState {
@@ -120,6 +124,7 @@ impl HudState {
     }
 
     /// Renders the top telemetry bar, collapsible left body catalog, and bottom-right inspector.
+    #[allow(dead_code)] // Retained for backward compatibility and tests during Phase 2.
     pub fn draw(
         &mut self,
         ui: &mut Ui,
@@ -127,17 +132,40 @@ impl HudState {
         camera_dist_km: f64,
         scene: &SceneState,
     ) -> HudActions {
+        self.draw_with_radar(ui, clock, camera_dist_km, scene, None)
+    }
+
+    /// Renders the HUD and, when `radar` is engaged, the monotone AEQD reticle and footer line.
+    pub fn draw_with_radar(
+        &mut self,
+        ui: &mut Ui,
+        clock: SimClock,
+        camera_dist_km: f64,
+        scene: &SceneState,
+        radar: Option<&RadarHudView<'_>>,
+    ) -> HudActions {
         let mut actions = HudActions::default();
-        self.draw_top_bar(ui, clock, &mut actions);
+        if let Some(rv) = radar
+            && rv.radar.is_engaged()
+        {
+            draw_radar_reticle(ui.ctx(), rv);
+        }
+        self.draw_top_bar(ui, clock, radar, &mut actions);
         if self.body_list_open {
             self.draw_body_list(ui, scene, &mut actions);
         }
         draw_org_panel(&mut self.org_panel, ui, self.selected, scene);
-        self.draw_inspector(ui, camera_dist_km, scene);
+        self.draw_inspector(ui, camera_dist_km, scene, radar);
         actions
     }
 
-    fn draw_top_bar(&mut self, ui: &mut Ui, clock: SimClock, actions: &mut HudActions) {
+    fn draw_top_bar(
+        &mut self,
+        ui: &mut Ui,
+        clock: SimClock,
+        radar: Option<&RadarHudView<'_>>,
+        actions: &mut HudActions,
+    ) {
         let frame = Frame::new().fill(PANEL_BG).stroke(Stroke::new(1.0, HAIRLINE)).inner_margin(Margin::symmetric(8, 4));
         Panel::top("telemetry_top_bar").resizable(false).frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -173,6 +201,14 @@ impl HudState {
                 if mono_button(ui, "ORG", self.org_panel.open) {
                     self.toggle_org_panel();
                 }
+                let radar_active = radar.is_some_and(|r| r.radar.active);
+                ui.separator();
+                if mono_button(ui, "RADAR", radar_active) {
+                    actions.toggle_radar = true;
+                }
+                if radar_active && mono_button(ui, "NORTH", false) {
+                    actions.align_north = true;
+                }
             });
         });
     }
@@ -205,7 +241,13 @@ impl HudState {
             });
     }
 
-    fn draw_inspector(&self, ui: &Ui, camera_dist_km: f64, scene: &SceneState) {
+    fn draw_inspector(
+        &self,
+        ui: &Ui,
+        camera_dist_km: f64,
+        scene: &SceneState,
+        radar: Option<&RadarHudView<'_>>,
+    ) {
         let selected_info = self.selected.and_then(|t| inspect_target(scene, t));
         let hovered_info = self
             .hovered
@@ -246,6 +288,11 @@ impl HudState {
                         format_distance_km(camera_dist_km)
                     );
                     ui.label(mono_text(&cam_line, DIM_SLATE));
+                    if let Some(rv) = radar
+                        && rv.radar.is_engaged()
+                    {
+                        ui.label(mono_text(&format_radar_footer_line(rv), DIM_SLATE));
+                    }
                 });
             });
     }
