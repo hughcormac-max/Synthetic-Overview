@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use sim_core::{AdminStatus, generate_fibonacci_lattice, unit_pos_to_lat_lon_deg};
+use sim_core::{AdminStatus, SurfaceDomain, generate_fibonacci_lattice, unit_pos_to_lat_lon_deg};
 use sim_data::{
     CountrySeedTable, EarthSeed, EarthWorldNodeRecord, EarthWorldSeed, NO_SOVEREIGN_COUNTRY,
 };
@@ -152,10 +152,14 @@ fn bake_real_world(
     let mut iso_list: Vec<(String, String)> = Vec::new();
     let mut iso_to_idx: HashMap<String, usize> = HashMap::new();
     for poly in polygons {
-        if !iso_to_idx.contains_key(&poly.sov_a3) {
+        let label = if poly.name.is_empty() { poly.sov_a3.clone() } else { poly.name.clone() };
+        if let Some(&idx) = iso_to_idx.get(&poly.sov_a3) {
+            if poly.admin_status == AdminStatus::Core && !poly.name.is_empty() {
+                iso_list[idx].1 = label;
+            }
+        } else {
             let idx = iso_list.len();
             iso_to_idx.insert(poly.sov_a3.clone(), idx);
-            let label = if poly.name.is_empty() { poly.sov_a3.clone() } else { poly.name.clone() };
             iso_list.push((poly.sov_a3.clone(), label));
         }
     }
@@ -167,8 +171,14 @@ fn bake_real_world(
     let mut statuses = Vec::with_capacity(earth_seed.records.len());
     let mut weights = Vec::with_capacity(earth_seed.records.len());
 
-    for &pos in &lattice {
+    for (i, &pos) in lattice.iter().enumerate() {
         let (lat, lon) = unit_pos_to_lat_lon_deg(pos);
+        if earth_seed.records[i].substrate == SurfaceDomain::Hydrospheric {
+            assigns.push(None);
+            statuses.push(AdminStatus::Core);
+            weights.push(0.0);
+            continue;
+        }
         if let Some((iso, status)) = lookup_sovereignty(polygons, lat, lon) {
             assigns.push(iso_to_idx.get(iso).copied());
             statuses.push(status);

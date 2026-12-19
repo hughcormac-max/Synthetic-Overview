@@ -13,16 +13,24 @@ struct FeatureCollection {
 #[derive(Debug, Deserialize)]
 struct Feature {
     properties: CountryProperties,
-    geometry: Geometry,
+    geometry: Option<Geometry>,
 }
 
 #[derive(Debug, Deserialize)]
 struct CountryProperties {
+    #[serde(rename = "ISO_A3_EH", default)]
+    iso_a3_eh: String,
     #[serde(rename = "ISO_A3", default)]
     iso_a3: String,
+    #[serde(rename = "ADM0_A3", default)]
+    adm0_a3: String,
     #[serde(rename = "SOV_A3", default)]
     sov_a3: String,
-    #[serde(rename = "ADMIN", alias = "NAME", default)]
+    #[serde(rename = "SOVEREIGNT", default)]
+    sovereignt: String,
+    #[serde(rename = "ADMIN", default)]
+    admin: String,
+    #[serde(rename = "NAME", default)]
     name: String,
 }
 
@@ -84,30 +92,66 @@ pub fn parse_natural_earth_geojson(json_str: &str) -> Result<Vec<CountryPolygon>
     let mut out = Vec::with_capacity(collection.features.len());
 
     for feature in collection.features {
-        let sov_a3 = normalize_iso(&feature.properties.sov_a3)
-            .or_else(|| normalize_iso(&feature.properties.iso_a3))
+        let Some(geometry) = feature.geometry else {
+            continue;
+        };
+        let props = feature.properties;
+        let own_iso = normalize_iso(&props.iso_a3_eh)
+            .or_else(|| normalize_iso(&props.iso_a3))
+            .or_else(|| normalize_iso(&props.adm0_a3));
+        let sov_a3 = normalize_iso(&props.sov_a3)
+            .map(|c| canonicalize_sov_a3(&c))
+            .or_else(|| own_iso.clone())
             .unwrap_or_default();
         if sov_a3.is_empty() {
             continue;
         }
-        let iso_a3 = normalize_iso(&feature.properties.iso_a3).unwrap_or_else(|| sov_a3.clone());
+        let iso_a3 = own_iso.unwrap_or_else(|| sov_a3.clone());
         let admin_status = if iso_a3 == sov_a3 {
             AdminStatus::Core
         } else {
             AdminStatus::Territory
         };
-        let rings = extract_rings(feature.geometry);
+        let rings = extract_rings(geometry);
         if rings.is_empty() {
             continue;
         }
+        let name = if !props.sovereignt.trim().is_empty() {
+            props.sovereignt.trim()
+        } else if !props.admin.trim().is_empty() {
+            props.admin.trim()
+        } else {
+            props.name.trim()
+        }
+        .to_string();
         out.push(CountryPolygon {
             sov_a3,
-            name: feature.properties.name,
+            name,
             admin_status,
             rings,
         });
     }
     Ok(out)
+}
+
+fn canonicalize_sov_a3(code: &str) -> String {
+    match code {
+        "US1" => "USA",
+        "GB1" => "GBR",
+        "FR1" => "FRA",
+        "NL1" => "NLD",
+        "DN1" => "DNK",
+        "CH1" => "CHN",
+        "AU1" => "AUS",
+        "NZ1" => "NZL",
+        "FI1" => "FIN",
+        "IS1" => "ISR",
+        "KA1" => "KAZ",
+        "CU1" => "CUB",
+        "SD1" => "SDN",
+        other => other,
+    }
+    .to_string()
 }
 
 /// Assigns `(sovereign_iso, admin_status)` to `(lat_deg, lon_deg)`, checking `Core` first.

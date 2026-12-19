@@ -201,3 +201,94 @@ fn run_world_bake_validates_missing_geojson_and_synthetic_preview_in_temp_dir() 
     assert_eq!(decoded.node_count, 32_000);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn natural_earth_canonicalizes_sov_groups_iso_eh_null_geom_and_sovereignt() {
+    let geojson = r#"{
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": { "ISO_A3": "PRI", "ISO_A3_EH": "PRI", "SOV_A3": "US1", "SOVEREIGNT": "United States of America", "ADMIN": "Puerto Rico" },
+                "geometry": { "type": "Polygon", "coordinates": [[[-67.0, 17.5], [-65.5, 17.5], [-65.5, 18.6], [-67.0, 18.6], [-67.0, 17.5]]] }
+            },
+            {
+                "type": "Feature",
+                "properties": { "ISO_A3": "-99", "ISO_A3_EH": "FRA", "ADM0_A3": "FRA", "SOV_A3": "FR1", "SOVEREIGNT": "France", "ADMIN": "France" },
+                "geometry": { "type": "Polygon", "coordinates": [[[-2.0, 42.0], [8.0, 42.0], [8.0, 51.0], [-2.0, 51.0], [-2.0, 42.0]]] }
+            },
+            {
+                "type": "Feature",
+                "properties": { "ISO_A3": "GBR", "SOV_A3": "GB1", "SOVEREIGNT": "United Kingdom", "ADMIN": "United Kingdom" },
+                "geometry": { "type": "Polygon", "coordinates": [[[-6.0, 50.0], [2.0, 50.0], [2.0, 58.0], [-6.0, 58.0], [-6.0, 50.0]]] }
+            },
+            {
+                "type": "Feature",
+                "properties": { "ISO_A3": "CHN", "SOV_A3": "CH1", "SOVEREIGNT": "China", "ADMIN": "China" },
+                "geometry": { "type": "Polygon", "coordinates": [[[100.0, 25.0], [120.0, 25.0], [120.0, 40.0], [100.0, 40.0], [100.0, 25.0]]] }
+            },
+            {
+                "type": "Feature",
+                "properties": { "ISO_A3": "NUL", "SOV_A3": "NUL", "ADMIN": "Empty" },
+                "geometry": null
+            }
+        ]
+    }"#;
+
+    let polys = parse_natural_earth_geojson(geojson).expect("parse NE quirks");
+    assert_eq!(polys.len(), 4);
+    assert_eq!(polys[0].sov_a3, "USA");
+    assert_eq!(polys[0].admin_status, AdminStatus::Territory);
+    assert_eq!(polys[0].name, "United States of America");
+    assert_eq!(polys[1].sov_a3, "FRA");
+    assert_eq!(polys[1].admin_status, AdminStatus::Core);
+    assert_eq!(polys[2].sov_a3, "GBR");
+    assert_eq!(polys[3].sov_a3, "CHN");
+}
+
+#[test]
+fn ata_is_zero_pop_wdi_pop_fallback_and_ocean_nodes_masked() {
+    use std::collections::HashMap;
+    use sim_core::SurfaceDomain;
+    use sim_data::{EarthNodeRecord, EarthSeed, NO_SOVEREIGN_COUNTRY};
+
+    let wdi = parse_wdi_csv("Country Code,Indicator Code,Value\nSML,SP.POP.TOTL,42500\n")
+        .expect("parse wdi pop");
+    let table = build_country_seed_table(
+        &[
+            ("ATA".to_string(), "Antarctica".to_string()),
+            ("SML".to_string(), "Small State".to_string()),
+            ("UNK".to_string(), "Unknown Isle".to_string()),
+        ],
+        &HashMap::new(),
+        &wdi,
+        &HashMap::new(),
+    );
+    assert_eq!(table.countries[0].target_pop_2030, 0);
+    assert_eq!(table.countries[1].target_pop_2030, 42_500);
+    assert_eq!(table.countries[1].provenance.age_and_pop, DataProvenance::WorldBankWdi);
+    assert_eq!(table.countries[2].target_pop_2030, 100_000);
+
+    // Full-globe polygon: ocean nodes must remain strictly NO_SOVEREIGN_COUNTRY with 0 pop.
+    let global_geo = r#"{
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "properties": { "ISO_A3": "USA", "SOV_A3": "US1", "SOVEREIGNT": "United States of America" },
+            "geometry": { "type": "Polygon", "coordinates": [[[-180.0, -90.0], [180.0, -90.0], [180.0, 90.0], [-180.0, 90.0], [-180.0, -90.0]]] }
+        }]
+    }"#;
+    let polys = parse_natural_earth_geojson(global_geo).expect("parse globe");
+    let seed = EarthSeed {
+        node_count: 2,
+        records: vec![
+            EarthNodeRecord { elevation_m: -2000.0, ruggedness: 0.0, geo_rgb: [0, 0, 50], substrate: SurfaceDomain::Hydrospheric, land_fraction: 0.0 },
+            EarthNodeRecord { elevation_m: 200.0, ruggedness: 0.1, geo_rgb: [50, 90, 50], substrate: SurfaceDomain::Lithic, land_fraction: 1.0 },
+        ],
+    };
+    let (world, _) = crate::world::bake_real_world(&seed, &polys, None, &HashMap::new(), &HashMap::new(), &HashMap::new());
+    assert_eq!(world.records[0].sovereign_country_idx, NO_SOVEREIGN_COUNTRY);
+    assert_eq!(world.records[0].population, 0);
+    assert_eq!(world.records[1].sovereign_country_idx, 0);
+    assert!(world.records[1].population > 0);
+}

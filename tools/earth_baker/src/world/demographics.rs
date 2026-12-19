@@ -29,6 +29,7 @@ pub struct WdiCountryData {
     pub gini: Option<f64>,
     pub life_expectancy: Option<f64>,
     pub gdp_per_capita_ppp: Option<f64>,
+    pub population_total: Option<u64>,
 }
 
 /// Parsed UN WPP 2024 age structure and 2030 target population keyed by uppercase ISO code.
@@ -114,6 +115,7 @@ pub fn parse_wdi_csv(src: &str) -> Result<HashMap<String, WdiCountryData>, Baker
             "SI.POV.GINI" => e.gini = Some(val.clamp(15.0, 70.0)),
             "SP.DYN.LE00.IN" => e.life_expectancy = Some(val.clamp(40.0, 92.0)),
             "NY.GDP.PCAP.PP.CD" => e.gdp_per_capita_ppp = Some(val.max(500.0)),
+            "SP.POP.TOTL" if val >= 0.0 => e.population_total = Some(val.round() as u64),
             _ => {}
         }
     }
@@ -176,7 +178,7 @@ pub fn build_country_seed_table(
         let (education, edu_prov) = resolve_education(o, w);
         let (wealth, wealth_prov) = resolve_wealth(o, w);
         let (health, health_prov) = resolve_health(o, w);
-        let (age_bracket, target_pop_2030, age_prov) = resolve_age_and_pop(u);
+        let (age_bracket, target_pop_2030, age_prov) = resolve_age_and_pop(iso, u, w);
         let gdp = w.and_then(|x| x.gdp_per_capita_ppp).unwrap_or(18_000.0);
         let qual = derive_qualification(&education, gdp);
 
@@ -286,14 +288,26 @@ fn resolve_health(
     ([0.04, 0.12, 0.34, 0.40, 0.10], DataProvenance::RegionalArchetype)
 }
 
-fn resolve_age_and_pop(u: Option<&UnWppCountryData>) -> ([f64; 5], u64, DataProvenance) {
+const UNINHABITED_ISOS: &[&str] = &["ATA", "ATF", "SGS", "BVT", "HMD", "UMI", "IOT"];
+
+fn resolve_age_and_pop(
+    iso: &str,
+    u: Option<&UnWppCountryData>,
+    w: Option<&WdiCountryData>,
+) -> ([f64; 5], u64, DataProvenance) {
+    if UNINHABITED_ISOS.contains(&iso) {
+        return ([0.25, 0.19, 0.22, 0.21, 0.13], 0, DataProvenance::RegionalArchetype);
+    }
     if let Some(data) = u
         && let Some(pop) = data.target_pop_2030
     {
         let ages = data.age_bracket.unwrap_or([0.25, 0.19, 0.22, 0.21, 0.13]);
         return (ages, pop, DataProvenance::UnWpp2024);
     }
-    ([0.25, 0.19, 0.22, 0.21, 0.13], 1_000_000, DataProvenance::RegionalArchetype)
+    if let Some(pop) = w.and_then(|d| d.population_total) {
+        return ([0.25, 0.19, 0.22, 0.21, 0.13], pop, DataProvenance::WorldBankWdi);
+    }
+    ([0.25, 0.19, 0.22, 0.21, 0.13], 100_000, DataProvenance::RegionalArchetype)
 }
 
 fn derive_qualification(edu: &[f64; 5], gdp_ppp: f64) -> [f64; 5] {
