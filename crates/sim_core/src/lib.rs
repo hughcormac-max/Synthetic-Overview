@@ -14,6 +14,7 @@
 
 pub mod assets;
 pub mod clock;
+pub mod economy_solver;
 pub mod ephemeris;
 pub mod fibonacci;
 pub mod governance;
@@ -33,6 +34,10 @@ pub use assets::{
     ConstructionQueueItem, DurableCapKind, ScalarFleetPool, ServiceKind,
 };
 pub use clock::{J2000_TO_2030_SEC, MAX_TIME_SCALE, MIN_TIME_SCALE, SimClock};
+pub use economy_solver::{
+    ConstructionQueue, EconomyPresetSpec, EconomyRecipeInput, EconomySolverConfig,
+    EconomyStepSummary, recompute_node_infrastructure, refresh_node_potentials, step_daily_economy,
+};
 pub use ephemeris::{
     KeplerianElements, OrbitalState, evaluate_keplerian_state, sample_orbit_uniform_arclength,
     solve_kepler_eccentric_anomaly,
