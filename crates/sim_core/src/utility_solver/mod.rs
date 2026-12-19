@@ -3,12 +3,18 @@
 
 mod compute;
 mod compute_match;
+mod compute_private;
+mod compute_public;
+mod dsu;
 mod power;
 mod power_dispatch;
+mod power_eval;
 mod power_grid;
+mod scratch;
 pub mod solar;
 mod types;
 mod world_sync;
+mod world_sync_stacks;
 mod writeback;
 
 use std::collections::{HashMap, HashSet};
@@ -24,10 +30,9 @@ use crate::utility::{
 };
 use crate::utility_solver::compute::solve_compute_pass;
 use crate::utility_solver::power::solve_power_pass;
-use crate::utility_solver::types::UtilitySolverScratch;
-use crate::utility_solver::world_sync::{
-    extract_bodies_and_solar, extract_stacks_and_fuel, extract_surface_nodes,
-};
+use crate::utility_solver::scratch::UtilitySolverScratch;
+use crate::utility_solver::world_sync::{extract_bodies_and_solar, extract_surface_nodes};
+use crate::utility_solver::world_sync_stacks::extract_stacks_and_fuel;
 use crate::utility_solver::writeback::writeback_world_and_telemetry;
 
 pub use solar::{
@@ -119,7 +124,7 @@ fn run_hourly_solve(
     telemetry: &mut UtilityStepTelemetry,
     scratch: &mut UtilitySolverScratch,
 ) -> Result<UtilityStepSummary, SimError> {
-    scratch.begin_step();
+    scratch.begin_step(config);
     if !graph.power_corridors.is_sorted_by_key(|e| e.id) {
         graph.power_corridors.sort_by_key(|e| e.id);
     }
@@ -128,6 +133,7 @@ fn run_hourly_solve(
     }
 
     let (mut body_ids, solar_frames) = extract_bodies_and_solar(world, scratch);
+    extract_stacks_and_fuel(world, scratch);
     extract_surface_nodes(world, config, &solar_frames, scratch);
     for &bid in scratch.body_nodes.keys() {
         if !body_ids.contains(&bid) {
@@ -135,7 +141,6 @@ fn run_hourly_solve(
         }
     }
     body_ids.sort_unstable();
-    extract_stacks_and_fuel(world, config, scratch);
 
     let power_out = solve_power_pass(
         &body_ids, config, &graph.power_corridors, scratch, &mut telemetry.grids,

@@ -1,44 +1,48 @@
-//! Connected regional power grid DSU partitioning for Pass 1 (Power).
+//! Zero-allocation bitset + flat-CSR regional power grid DSU partitioning
+//! for Pass 1 (Power).
 
-use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::types::AstroNodeId;
 use crate::utility::PowerCorridorEdge;
-use crate::utility_solver::types::UtilitySolverScratch;
-
-pub(super) struct GridBuild {
-    pub grid_id: u32,
-    pub edge_dist_cap_sum: f64,
-    pub edge_cap_sum: f64,
-    pub active_nodes: u32,
-    pub stack_indices: Vec<usize>,
-}
+use crate::utility_solver::scratch::UtilitySolverScratch;
+use crate::utility_solver::types::GridBuild;
 
 pub(super) fn build_body_grids(
     body_id: AstroNodeId,
     power_corridors: &[PowerCorridorEdge],
     scratch: &mut UtilitySolverScratch,
     next_grid_id: &mut u32,
-) -> Vec<GridBuild> {
+) {
+    scratch.grid_builds.clear();
+    scratch.grid_stack_indices.clear();
     let n = scratch.body_nodes.get(&body_id).map_or(0, Vec::len);
     if n == 0 {
-        return Vec::new();
+        return;
     }
-    union_power_corridors(body_id, n, power_corridors, scratch);
-    let (root_to_local, mut grids) = assign_grid_ids(body_id, scratch, next_grid_id);
-    populate_grid_edges_and_stacks(body_id, n, power_corridors, scratch, &root_to_local, &mut grids);
-    grids
+    let body_stacks = scratch.body_stack_range(body_id);
+    scratch.ensure_power_scratch(n);
+    union_power_corridors(body_id, n, body_stacks.clone(), power_corridors, scratch);
+    let words = n.div_ceil(64);
+    assign_grid_ids(body_id, words, scratch, next_grid_id);
+    if !scratch.grid_builds.is_empty() {
+        populate_grid_edges(body_id, n, power_corridors, scratch);
+        populate_grid_stacks_csr(n, body_stacks, scratch);
+    }
+    reset_active_bits_and_locals(words, scratch);
+    scratch.dsu.reset_touched();
 }
 
 fn union_power_corridors(
     body_id: AstroNodeId,
     n: usize,
+    body_stacks: Range<usize>,
     power_corridors: &[PowerCorridorEdge],
     scratch: &mut UtilitySolverScratch,
 ) {
-    let nodes = scratch.body_nodes.get_mut(&body_id).expect("body exists");
     scratch.dsu.ensure_len(n);
     scratch.dsu.reset_touched();
+    let bits = &mut scratch.active_power_bits;
     for edge in power_corridors {
         if !edge.operational || edge.capacity_gw <= 0.0 {
             continue;
@@ -47,56 +51,60 @@ fn union_power_corridors(
             let (a, b) = (edge.node_a.node_index as usize, edge.node_b.node_index as usize);
             if a < n && b < n {
                 scratch.dsu.union(a as u32, b as u32);
-                nodes[a].set_active_power(true);
-                nodes[b].set_active_power(true);
+                bits[a >> 6] |= 1u64 << (a & 63);
+                bits[b >> 6] |= 1u64 << (b & 63);
             }
         }
     }
-    for sw in &scratch.stacks {
-        if sw.body_id == body_id && sw.node_idx < n {
-            nodes[sw.node_idx].set_active_power(true);
+    for &node_u32 in &scratch.stack_node_idx[body_stacks] {
+        let idx = node_u32 as usize;
+        if idx < n {
+            bits[idx >> 6] |= 1u64 << (idx & 63);
         }
     }
 }
 
 fn assign_grid_ids(
     body_id: AstroNodeId,
+    words: usize,
     scratch: &mut UtilitySolverScratch,
     next_grid_id: &mut u32,
-) -> (HashMap<u32, usize>, Vec<GridBuild>) {
+) {
     let nodes = scratch.body_nodes.get_mut(&body_id).expect("body exists");
-    let mut root_to_local = HashMap::new();
-    let mut grids: Vec<GridBuild> = Vec::new();
-    for (idx, node) in nodes.iter_mut().enumerate() {
-        if !node.has_active_power() {
-            node.grid_id = u32::MAX;
-            continue;
+    for word_idx in 0..words {
+        let mut w = scratch.active_power_bits[word_idx];
+        while w != 0 {
+            let bit = w.trailing_zeros() as usize;
+            w &= w - 1;
+            let idx = (word_idx << 6) | bit;
+            let root = scratch.dsu.find(idx as u32);
+            let r_idx = root as usize;
+            let local = if scratch.root_to_local[r_idx] == u32::MAX {
+                let gid = *next_grid_id;
+                *next_grid_id += 1;
+                let new_local = scratch.grid_builds.len() as u32;
+                scratch.root_to_local[r_idx] = new_local;
+                scratch.root_to_local_touched.push(root);
+                scratch.grid_builds.push(GridBuild { grid_id: gid, ..GridBuild::default() });
+                new_local
+            } else {
+                scratch.root_to_local[r_idx]
+            };
+            scratch.node_grid_local[idx] = local;
+            nodes[idx].set_active_power(true);
+            nodes[idx].grid_id = scratch.grid_builds[local as usize].grid_id;
         }
-        let root = scratch.dsu.find(idx as u32);
-        let local = *root_to_local.entry(root).or_insert_with(|| {
-            let gid = *next_grid_id;
-            *next_grid_id += 1;
-            grids.push(GridBuild {
-                grid_id: gid,
-                edge_dist_cap_sum: 0.0,
-                edge_cap_sum: 0.0,
-                active_nodes: 0,
-                stack_indices: Vec::new(),
-            });
-            grids.len() - 1
-        });
-        node.grid_id = grids[local].grid_id;
     }
-    (root_to_local, grids)
+    for root in scratch.root_to_local_touched.drain(..) {
+        scratch.root_to_local[root as usize] = u32::MAX;
+    }
 }
 
-fn populate_grid_edges_and_stacks(
+fn populate_grid_edges(
     body_id: AstroNodeId,
     n: usize,
     power_corridors: &[PowerCorridorEdge],
     scratch: &mut UtilitySolverScratch,
-    root_to_local: &HashMap<u32, usize>,
-    grids: &mut [GridBuild],
 ) {
     for edge in power_corridors {
         if !edge.operational || edge.capacity_gw <= 0.0 {
@@ -105,26 +113,73 @@ fn populate_grid_edges_and_stacks(
         if edge.node_a.body_id == body_id && edge.node_b.body_id == body_id {
             let (a, b) = (edge.node_a.node_index as usize, edge.node_b.node_index as usize);
             if a < n && b < n {
-                let root = scratch.dsu.find(a as u32);
-                if let Some(&local) = root_to_local.get(&root) {
-                    grids[local].edge_dist_cap_sum += edge.distance_km.max(0.0) * edge.capacity_gw;
-                    grids[local].edge_cap_sum += edge.capacity_gw;
+                let local = scratch.node_grid_local[a];
+                if local != u32::MAX {
+                    let gb = &mut scratch.grid_builds[local as usize];
+                    gb.edge_dist_cap_sum += edge.distance_km.max(0.0) * edge.capacity_gw;
+                    gb.edge_cap_sum += edge.capacity_gw;
                 }
             }
         }
     }
+}
 
-    let mut seen_node: Vec<usize> = vec![usize::MAX; grids.len()];
-    for (s_idx, sw) in scratch.stacks.iter().enumerate() {
-        if sw.body_id != body_id || sw.node_idx >= n {
-            continue;
+fn populate_grid_stacks_csr(
+    n: usize,
+    body_stacks: Range<usize>,
+    scratch: &mut UtilitySolverScratch,
+) {
+    let grid_count = scratch.grid_builds.len();
+    scratch.grid_seen_node.clear();
+    scratch.grid_seen_node.resize(grid_count, usize::MAX);
+    scratch.stack_grid_local.clear();
+    scratch.stack_grid_local.reserve(body_stacks.len());
+
+    for &node_u32 in &scratch.stack_node_idx[body_stacks.clone()] {
+        let node_idx = node_u32 as usize;
+        let local = if node_idx < n { scratch.node_grid_local[node_idx] } else { u32::MAX };
+        scratch.stack_grid_local.push(local);
+        if local != u32::MAX {
+            let l = local as usize;
+            let gb = &mut scratch.grid_builds[l];
+            gb.stack_len += 1;
+            if scratch.grid_seen_node[l] != node_idx {
+                scratch.grid_seen_node[l] = node_idx;
+                gb.active_nodes += 1;
+            }
         }
-        let root = scratch.dsu.find(sw.node_idx as u32);
-        if let Some(&local) = root_to_local.get(&root) {
-            grids[local].stack_indices.push(s_idx);
-            if seen_node[local] != sw.node_idx {
-                seen_node[local] = sw.node_idx;
-                grids[local].active_nodes += 1;
+    }
+
+    let mut offset = 0usize;
+    scratch.grid_write_cursor.clear();
+    scratch.grid_write_cursor.reserve(grid_count);
+    for gb in &mut scratch.grid_builds {
+        gb.stack_start = offset;
+        scratch.grid_write_cursor.push(offset);
+        offset += gb.stack_len;
+    }
+    scratch.grid_stack_indices.resize(offset, 0);
+
+    let base_s = body_stacks.start;
+    for (rel, &local) in scratch.stack_grid_local.iter().enumerate() {
+        if local != u32::MAX {
+            let l = local as usize;
+            let pos = scratch.grid_write_cursor[l];
+            scratch.grid_stack_indices[pos] = base_s + rel;
+            scratch.grid_write_cursor[l] = pos + 1;
+        }
+    }
+}
+
+fn reset_active_bits_and_locals(words: usize, scratch: &mut UtilitySolverScratch) {
+    for word_idx in 0..words {
+        let mut w = scratch.active_power_bits[word_idx];
+        if w != 0 {
+            scratch.active_power_bits[word_idx] = 0;
+            while w != 0 {
+                let bit = w.trailing_zeros() as usize;
+                w &= w - 1;
+                scratch.node_grid_local[(word_idx << 6) | bit] = u32::MAX;
             }
         }
     }
