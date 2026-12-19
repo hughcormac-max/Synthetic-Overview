@@ -294,12 +294,17 @@ fn commit_node_stock_and_deposits(
                 let prod = buf.node_produced[idx];
                 if cons > 0.0 || prod > 0.0 {
                     let cell = &mut econ.stockpiles.cells[cat][tier];
-                    cell.current_kt = (cell.current_kt - cons) + prod;
-                    if cons > 0.0 {
-                        consumed_acc.add(cat, tier, cons);
+                    let before = cell.current_kt;
+                    let after_cons = before - cons;
+                    let actual_cons = before - after_cons;
+                    let after_prod = after_cons + prod;
+                    let actual_prod = after_prod - after_cons;
+                    cell.current_kt = after_prod;
+                    if actual_cons > 0.0 {
+                        consumed_acc.add(cat, tier, actual_cons);
                     }
-                    if prod > 0.0 {
-                        produced_acc.add(cat, tier, prod);
+                    if actual_prod > 0.0 {
+                        produced_acc.add(cat, tier, actual_prod);
                     }
                 }
             }
