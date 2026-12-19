@@ -7,12 +7,13 @@ use bevy_ecs::prelude::World;
 use sim_core::{
     ActorId, ClassCFleetKind, CorridorId, EARTH_RADIUS_KM, FleetPoolId, OrganisationId,
     ScalarFleetPool, SurfaceDomain, SurfaceLogisticsGraph, SurfaceNodeId, TerminalTier,
-    TransportCorridor, TransportMode, great_circle_distance_km,
+    TransportCorridor, TransportMode, great_circle_distance_km, rebuild_node_to_routes,
+    route_corridor_astar_on_graph,
 };
 use smallvec::smallvec;
 
 use crate::balance::BalanceCatalog;
-use crate::logistics_seed::{corridor_mode_spec, route_corridor_dijkstra};
+use crate::logistics_seed::corridor_mode_spec;
 use crate::micro_earth::MicroEarthFixture;
 use crate::micro_earth::hydrate_utilities::is_isolated_island;
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
@@ -159,6 +160,7 @@ pub(super) fn insert_micro_logistics_graph(
         }
     }
 
+    rebuild_node_to_routes(&mut graph);
     world.insert_resource(graph);
 }
 
@@ -181,7 +183,7 @@ fn try_add(
         return;
     }
     let (speed, default_cap) = corridor_mode_spec(catalog, mode);
-    let Some(routed) = route_corridor_dijkstra(
+    let Some(routed) = route_corridor_astar_on_graph(
         MICRO_EARTH_BODY_ID, &fixture.lattice, substrates, &fixture.neighbors, sovereigns,
         &graph.chokepoints, EARTH_RADIUS_KM, mode, a, b, speed,
     ) else {

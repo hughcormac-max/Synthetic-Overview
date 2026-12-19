@@ -8,10 +8,10 @@ use std::path::Path;
 use bevy_ecs::prelude::World;
 use glam::{DVec3, Vec3};
 use sim_core::{
-    AssetPresetId, CohortGrid, CultureAffinityMatrix, DepositState, EARTH_RADIUS_KM,
-    HouseholdCashPools, NodeDeposits, NodeEconomy, NodeEnvironment, NodeInfrastructure,
-    NodeSociety, NodeSpatial, OrganisationId, StockpileGrid, SurfaceDomain, SurfaceNodeId,
-    UtilityFuelSpec, UtilityPresetSpec, UtilitySolverConfig,
+    AssetPresetId, CohortGrid, ConstructionQueue, CultureAffinityMatrix, DepositState,
+    EARTH_RADIUS_KM, HouseholdCashPools, NodeDeposits, NodeEconomy, NodeEnvironment,
+    NodeInfrastructure, NodeSociety, NodeSpatial, OrganisationId, StockpileGrid, SurfaceDomain,
+    SurfaceNodeId, UtilityFuelSpec, UtilityPresetSpec, UtilitySolverConfig,
     build_node_spatial_neighbors, build_simulation_world, build_spherical_voronoi_neighbors,
     generate_fibonacci_lattice, step_ephemeris, unit_pos_to_lat_lon_deg,
 };
@@ -26,6 +26,7 @@ use crate::earth_hydrate_logistics::{
 use crate::earth_hydrate_orgs::spawn_country_orgs;
 use crate::earth_seed::{DataError, EarthSeed};
 use crate::solar_system::{EARTH_ID, first_pass_solar_system};
+use crate::solver_configs::{build_economy_solver_config, build_logistics_solver_config};
 use crate::world_seed::{CountrySeedProfile, CountrySeedTable, EarthWorldSeed, NO_SOVEREIGN_COUNTRY};
 
 /// Paired Earth 32k geographic, socio-resource, and country-table seeds.
@@ -146,6 +147,9 @@ pub fn hydrate_earth_32k_world(
     step_ephemeris(&mut world, 0.0)?;
     world.insert_resource(CultureAffinityMatrix::identity(bundle.countries.countries.len()));
     world.insert_resource(build_utility_solver_config(catalog));
+    world.insert_resource(build_economy_solver_config(catalog));
+    world.insert_resource(ConstructionQueue::default());
+    world.insert_resource(build_logistics_solver_config(catalog));
 
     let lattice = generate_fibonacci_lattice(node_count);
     let voronoi = build_spherical_voronoi_neighbors(&lattice);

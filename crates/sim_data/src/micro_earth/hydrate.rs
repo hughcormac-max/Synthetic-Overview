@@ -3,10 +3,11 @@
 use bevy_ecs::prelude::{Entity, World};
 use glam::Vec3;
 use sim_core::{
-    AdminStatus, AstroNode, BodyKind, BodyTier, CohortGrid, CultureAffinityMatrix, CultureId,
-    DepositState, HouseholdCashPools, KeplerianElements, NodeDeposits, NodeEconomy,
-    NodeEnvironment, NodeInfrastructure, NodeSociety, NodeSpatial, OrganisationId, StockpileGrid,
-    SurfaceDomain, SurfaceNodeId, build_simulation_world, step_ephemeris, unit_pos_to_lat_lon_deg,
+    AdminStatus, AstroNode, BodyKind, BodyTier, CohortGrid, ConstructionQueue,
+    CultureAffinityMatrix, CultureId, DepositState, HouseholdCashPools, KeplerianElements,
+    NodeDeposits, NodeEconomy, NodeEnvironment, NodeInfrastructure, NodeSociety, NodeSpatial,
+    OrganisationId, StockpileGrid, SurfaceDomain, SurfaceNodeId, build_simulation_world,
+    step_ephemeris, unit_pos_to_lat_lon_deg,
 };
 use smallvec::{SmallVec, smallvec};
 
@@ -23,6 +24,7 @@ use crate::micro_earth::hydrate_logistics::{
 };
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
 use crate::solar_system::SUN_ID;
+use crate::solver_configs::{build_economy_solver_config, build_logistics_solver_config};
 use crate::world_seed::NO_SOVEREIGN_COUNTRY;
 
 /// Hydrates a complete deterministic `bevy_ecs::World` covering all `28` primitives,
@@ -39,6 +41,9 @@ pub fn hydrate_micro_earth_world(
     let mut util_cfg = build_utility_solver_config(catalog);
     util_cfg.has_ambient_oxidizer.insert(MICRO_EARTH_BODY_ID, true);
     world.insert_resource(util_cfg);
+    world.insert_resource(build_economy_solver_config(catalog));
+    world.insert_resource(ConstructionQueue::default());
+    world.insert_resource(build_logistics_solver_config(catalog));
 
     let (node_entities, land_indices) = spawn_surface_nodes(&mut world, fixture)?;
     spawn_organisations_and_agents(&mut world, fixture, &land_indices)?;

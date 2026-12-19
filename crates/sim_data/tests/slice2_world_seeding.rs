@@ -5,10 +5,11 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use sim_core::{
-    AssetOutput, AssetStack, ClassAArchetype, ClassCFleetKind, CommodityTier, HOURLY_TICK_SEC,
-    NodeEconomy, ResourceCategory, ScalarFleetPool, SurfaceDomain, SurfaceLogisticsGraph,
-    TransportMode, TrialStage, UtilityNetworkGraph, compute_world_state_hash, step_ephemeris,
-    step_hourly_utilities,
+    AssetOutput, AssetStack, ClassAArchetype, ClassCFleetKind, CommodityTier, ConstructionQueue,
+    EconomySolverConfig, HOURLY_TICK_SEC, LogisticsSolverConfig, NodeEconomy, ResourceCategory,
+    ScalarFleetPool, SurfaceDomain, SurfaceLogisticsGraph, TransportMode, TrialStage,
+    UtilityNetworkGraph, compute_world_state_hash, step_daily_economy, step_daily_logistics,
+    step_ephemeris, step_hourly_utilities,
 };
 use sim_data::{
     BalanceCatalog, build_and_hydrate_micro_earth, hydrate_earth_32k_world, load_earth_32k_bundle,
@@ -88,6 +89,15 @@ fn assert_common_seeding_invariants(
     assert!(modes.contains(&TransportMode::Maritime), "{label}: missing Maritime corridors");
     assert!(modes.contains(&TransportMode::AirCargo), "{label}: missing AirCargo corridors");
 
+    // 5. Wave 2 solver configs are inserted and valid.
+    assert!(world.contains_resource::<EconomySolverConfig>(), "{label}: missing EconomySolverConfig");
+    assert!(world.contains_resource::<ConstructionQueue>(), "{label}: missing ConstructionQueue");
+    assert!(world.contains_resource::<LogisticsSolverConfig>(), "{label}: missing LogisticsSolverConfig");
+    assert!(
+        !world.resource::<EconomySolverConfig>().presets.is_empty(),
+        "{label}: EconomySolverConfig.presets empty"
+    );
+
     // 4. Stockpile invariants + median price ratio within [0.40, 2.50].
     let mut p_base = [[100.0_f64; 4]; 13];
     for cat_bal in &catalog.commodities.categories {
@@ -149,6 +159,11 @@ fn micro_earth_seeds_all_28_primitives_chokepoint_routes_and_determinism() {
             compute_world_state_hash(&mut world_b),
             "{label}: hydration not deterministic"
         );
+
+        let econ = step_daily_economy(&mut world_a).expect("micro daily economy");
+        assert!(econ.total_produced_kt > 0.0, "{label}: expected positive production");
+        let logi = step_daily_logistics(&mut world_a).expect("micro daily logistics");
+        assert!(logi.dispatched_kt >= 0.0 && logi.dispatched_kt.is_finite(), "{label}: invalid dispatched_kt");
     }
 }
 
@@ -217,5 +232,10 @@ fn real_earth_32k_seeds_all_28_primitives_strategic_corridors_and_slice1_utiliti
         assert_eq!(air_gap_leaks, 0, "{label}: air-gap leak detected");
         assert!(min_weighted >= 0.92, "{label}: weighted {min_weighted} < 0.92");
         assert!(min_p0 >= 0.99, "{label}: p0 {min_p0} < 0.99");
+
+        let econ = step_daily_economy(&mut world).expect("earth32k daily economy");
+        assert!(econ.total_produced_kt > 0.0, "{label}: expected positive Earth-32k production");
+        let logi = step_daily_logistics(&mut world).expect("earth32k daily logistics");
+        assert!(logi.dispatched_kt >= 0.0 && logi.dispatched_kt.is_finite(), "{label}: invalid dispatched_kt");
     }
 }
