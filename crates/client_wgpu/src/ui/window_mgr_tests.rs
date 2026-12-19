@@ -13,7 +13,7 @@ use crate::ui::top_bar::format_global_pulse_label;
 use crate::ui::types::{TargetLink, UiTarget, UiWindowKind};
 use crate::ui::window_mgr::{
     WindowManager, WindowSlot, clamp_window_rect, default_window_rect, format_short_target_tag,
-    resolve_window_target,
+    resolve_window_target, responsive_window_rect,
 };
 
 fn rects_overlap(a: Rect, b: Rect) -> bool {
@@ -71,6 +71,29 @@ fn clamp_window_rect_keeps_all_windows_strictly_inside_960x600_safe_rect() {
 
     let oversized = clamp_window_rect(Pos2::new(-100.0, -50.0), Vec2::new(1600.0, 1200.0), safe);
     assert_eq!(oversized, safe);
+
+    let narrow_safe = Rect::from_min_max(Pos2::new(6.0, 62.0), Pos2::new(954.0, 594.0));
+    let narrow_rects: Vec<(UiWindowKind, Rect)> = UiWindowKind::ALL
+        .into_iter()
+        .map(|k| (k, responsive_window_rect(k, narrow_safe)))
+        .collect();
+    for (kind, rect) in &narrow_rects {
+        assert!(narrow_safe.contains_rect(*rect), "{kind:?} escapes narrow safe rect");
+    }
+    for i in 0..narrow_rects.len() {
+        for j in (i + 1)..narrow_rects.len() {
+            assert!(
+                !rects_overlap(narrow_rects[i].1, narrow_rects[j].1),
+                "{:?} ({:?}) overlaps {:?} ({:?}) at 960x600",
+                narrow_rects[i].0,
+                narrow_rects[i].1,
+                narrow_rects[j].0,
+                narrow_rects[j].1
+            );
+        }
+    }
+    let watch_narrow = responsive_window_rect(UiWindowKind::Watch, narrow_safe);
+    assert!(watch_narrow.max.y <= 300.0, "Watch at 960x600 must leave space for selection card");
 }
 
 #[test]

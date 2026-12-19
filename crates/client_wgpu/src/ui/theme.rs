@@ -8,7 +8,7 @@ use egui::{
     RichText, Sense, Shadow, Stroke, Ui, Visuals,
 };
 
-pub const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(12, 14, 18, 228);
+pub const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(12, 14, 18, 244);
 pub const WIDGET_BG: Color32 = Color32::from_rgb(22, 26, 32);
 pub const WIDGET_HOVER_BG: Color32 = Color32::from_rgb(36, 41, 49);
 pub const WIDGET_ACTIVE_BG: Color32 = Color32::from_rgb(56, 62, 70);
@@ -182,15 +182,51 @@ pub fn draw_sparkline(ui: &mut Ui, label: &str, values: &[f64], width: f32, heig
             let pt = to_pos(idx, val);
             painter.vline(pt.x, plot.y_range(), Stroke::new(1.0, HAIRLINE));
             painter.circle_filled(pt, 2.5, BONE_WHITE);
-            response.on_hover_text(format!("{label} [{idx}] = {val:.4}"));
+            response.on_hover_text(format!("{label} [{idx}] = {}", format_compact_metric(val)));
         }
     }
 
     let first = finite.first().map_or(0.0, |&(_, v)| v);
     let last = finite.last().map_or(0.0, |&(_, v)| v);
     let delta = last - first;
-    let summary = format!("{label}  MIN {min_v:.3}  MAX {max_v:.3}  LAST {last:.3}  D {delta:+.3}");
+    let summary = format!(
+        "{label}  MIN {}  MAX {}  LAST {}  D {}",
+        format_compact_metric(min_v),
+        format_compact_metric(max_v),
+        format_compact_metric(last),
+        format_compact_delta(delta),
+    );
     ui.label(mono_small(&summary, DIM_SLATE));
+}
+
+/// Formats sparkline metrics compactly (`T`/`B`/`M`/`k` for large values, 3 decimals otherwise).
+pub fn format_compact_metric(value: f64) -> String {
+    if !value.is_finite() {
+        return "--".to_owned();
+    }
+    let abs = value.abs();
+    if abs >= 1.0e12 {
+        format!("{:.2}T", value / 1.0e12)
+    } else if abs >= 1.0e9 {
+        format!("{:.2}B", value / 1.0e9)
+    } else if abs >= 1.0e6 {
+        format!("{:.2}M", value / 1.0e6)
+    } else if abs >= 1.0e4 {
+        format!("{:.1}k", value / 1.0e3)
+    } else {
+        format!("{value:.3}")
+    }
+}
+
+fn format_compact_delta(delta: f64) -> String {
+    if !delta.is_finite() {
+        return "--".to_owned();
+    }
+    if delta == 0.0 {
+        return "0".to_owned();
+    }
+    let sign = if delta > 0.0 { "+" } else { "-" };
+    format!("{sign}{}", format_compact_metric(delta.abs()))
 }
 
 fn configure_system_fonts(ctx: &egui::Context) {

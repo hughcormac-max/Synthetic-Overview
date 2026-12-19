@@ -63,6 +63,7 @@ pub fn draw_top_bar(
         .resizable(false)
         .frame(frame)
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal_wrapped(|ui| {
                 draw_clock_cluster(ui, clock, &mut actions);
                 ui.separator();
@@ -75,7 +76,8 @@ pub fn draw_top_bar(
                     radar,
                     &mut actions,
                 );
-                ui.separator();
+            });
+            ui.horizontal_wrapped(|ui| {
                 draw_window_cluster(ui, window_mgr, &mut actions);
                 ui.separator();
                 draw_global_pulse_button(ui, scene, &mut actions);

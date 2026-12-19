@@ -139,10 +139,18 @@ impl WindowManager {
         if !slot.open {
             return WindowHeaderActions::default();
         }
-        let default_rect = default_window_rect(kind);
-        let clamped = clamp_window_rect(default_rect.min, default_rect.size(), safe_rect);
-        let min_size = Vec2::new(MIN_WINDOW_W.min(safe_rect.width().max(1.0)), MIN_WINDOW_H.min(safe_rect.height().max(1.0)));
-        let frame = Frame::new().fill(PANEL_BG).stroke(Stroke::new(1.0, HAIRLINE)).corner_radius(CornerRadius::ZERO).inner_margin(Margin::symmetric(8, 6));
+        let clamped = responsive_window_rect(kind, safe_rect);
+        let narrow = safe_rect.width() < 1200.0 || safe_rect.height() < 700.0;
+        let max_size = if narrow { clamped.size() } else { safe_rect.size() };
+        let min_size = Vec2::new(
+            MIN_WINDOW_W.min(clamped.width().max(1.0)),
+            MIN_WINDOW_H.min(clamped.height().max(1.0)),
+        );
+        let frame = Frame::new()
+            .fill(PANEL_BG)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .corner_radius(CornerRadius::ZERO)
+            .inner_margin(Margin::symmetric(8, 6));
 
         let (link_label, is_locked) = format_link_chip(slot.link, target_label);
         let mut actions = WindowHeaderActions::default();
@@ -153,11 +161,13 @@ impl WindowManager {
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
+            .fade_in(false)
+            .fade_out(false)
             .constrain_to(safe_rect)
             .default_pos(clamped.min)
             .default_size(clamped.size())
             .min_size(min_size)
-            .max_size(safe_rect.size())
+            .max_size(max_size)
             .frame(frame)
             .show(ctx, |ui| {
                 actions = draw_window_header(ui, kind.title(), &link_label, is_locked);
@@ -171,13 +181,40 @@ impl WindowManager {
 /// Returns the non-overlapping default cascade rect for `kind` on a `1440x900` logical viewport.
 pub const fn default_window_rect(kind: UiWindowKind) -> Rect {
     let (x, y, w, h) = match kind {
-        UiWindowKind::Org => (12.0, 42.0, 372.0, 520.0),
-        UiWindowKind::Trends => (12.0, 572.0, 372.0, 316.0),
-        UiWindowKind::Matrix => (394.0, 42.0, 480.0, 440.0),
-        UiWindowKind::Econ => (394.0, 492.0, 480.0, 396.0),
+        UiWindowKind::Org => (12.0, 42.0, 368.0, 520.0),
+        UiWindowKind::Trends => (12.0, 572.0, 368.0, 316.0),
+        UiWindowKind::Matrix => (390.0, 42.0, 610.0, 440.0),
+        UiWindowKind::Econ => (390.0, 492.0, 610.0, 396.0),
         UiWindowKind::Watch => (1120.0, 42.0, 308.0, 280.0),
     };
     Rect { min: Pos2 { x, y }, max: Pos2 { x: x + w, y: y + h } }
+}
+
+/// Computes a non-overlapping default rect tailored to `safe_rect` (scaled 3-col on narrow screens).
+pub fn responsive_window_rect(kind: UiWindowKind, safe_rect: Rect) -> Rect {
+    if safe_rect.width() >= 1200.0 && safe_rect.height() >= 700.0 {
+        let def = default_window_rect(kind);
+        return clamp_window_rect(def.min, def.size(), safe_rect);
+    }
+    let gap = 6.0_f32;
+    let total_w = (safe_rect.width() - gap * 2.0).max(3.0);
+    let total_h = (safe_rect.height() - gap).max(2.0);
+    let col3_w = (total_w * 0.325).clamp(240.0_f32.min(total_w * 0.35), 308.0);
+    let col1_w = ((total_w - col3_w) * 0.49).floor();
+    let col2_w = (total_w - col3_w - col1_w).max(1.0);
+    let x1 = safe_rect.min.x;
+    let x2 = x1 + col1_w + gap;
+    let x3 = x2 + col2_w + gap;
+    let y0 = safe_rect.min.y;
+    let (org_h, mtx_h, watch_h) = ((total_h * 0.54).floor(), (total_h * 0.50).floor(), (total_h * 0.42).floor());
+    let (x, y, w, h) = match kind {
+        UiWindowKind::Org => (x1, y0, col1_w, org_h),
+        UiWindowKind::Trends => (x1, y0 + org_h + gap, col1_w, total_h - org_h),
+        UiWindowKind::Matrix => (x2, y0, col2_w, mtx_h),
+        UiWindowKind::Econ => (x2, y0 + mtx_h + gap, col2_w, total_h - mtx_h),
+        UiWindowKind::Watch => (x3, y0, col3_w, watch_h),
+    };
+    clamp_window_rect(Pos2::new(x, y), Vec2::new(w, h), safe_rect)
 }
 
 /// Clamps a floating window position and size strictly inside `safe_rect`.

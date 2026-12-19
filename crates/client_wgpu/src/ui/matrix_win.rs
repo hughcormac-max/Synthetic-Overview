@@ -196,7 +196,7 @@ fn draw_heatmap(
     let (row_labels, col_labels) = (cohort_axis_bucket_labels(ax_y), cohort_axis_bucket_labels(ax_x));
     let (row_m, col_m) = (snap.marginal(ax_y), snap.marginal(ax_x));
     let (rows, cols) = (row_labels.len(), col_labels.len());
-    let (label_w, cell_w, cell_h, tot_w) = (78.0_f32, 54.0_f32, 24.0_f32, 52.0_f32);
+    let (label_w, cell_w, cell_h, tot_w) = (74.0_f32, 55.0_f32, 24.0_f32, 48.0_f32);
     let (origin_rect, _) = ui.allocate_exact_size(egui::vec2(label_w + cols as f32 * cell_w + tot_w, (rows + 2) as f32 * cell_h), Sense::hover());
     let g = GridLayout { origin: origin_rect.min, label_w, cell_w, cell_h, tot_w, rows, cols };
     let painter = ui.painter().clone();
@@ -204,7 +204,7 @@ fn draw_heatmap(
     let max_abs_delta = compute_max_abs_delta(snap, baseline, ax_y, ax_x, rows, cols);
 
     for (c, &name) in col_labels.iter().enumerate() {
-        painter.text(g.col_hdr(c).center(), Align2::CENTER_CENTER, short_label(name, 7), FontId::monospace(9.5), DIM_SLATE);
+        painter.text(g.col_hdr(c).center(), Align2::CENTER_CENTER, short_label(name, 8), FontId::monospace(9.5), DIM_SLATE);
     }
     painter.text(g.sum_rect(0).translate(egui::vec2(0.0, -cell_h)).center(), Align2::CENTER_CENTER, "SUM", FontId::monospace(9.5), BONE_WHITE);
     for (ry, &rname) in row_labels.iter().enumerate() {
@@ -281,5 +281,17 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 fn short_label(text: &str, max_chars: usize) -> String {
-    text.chars().take(max_chars).collect()
+    let abbrev = match text {
+        "Extractive" => "Extract",
+        "Industrial" => "Indust",
+        "Logistics" => "Logist",
+        "Corporate" => "Corp",
+        "Scientific" => "Scient",
+        "Unemployed" => "Unemp",
+        "Dependent" => "Depend",
+        "Non-Citizen" => "NonCit",
+        "Permanent" => "Perm",
+        other => other,
+    };
+    abbrev.chars().take(max_chars).collect()
 }

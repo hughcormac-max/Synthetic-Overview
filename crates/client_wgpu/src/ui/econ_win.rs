@@ -53,7 +53,7 @@ pub fn draw_econ_window(
         if mono_chip(ui, "ACTIVE ONLY", !state.show_all_cells) { state.show_all_cells = false; }
         if mono_chip(ui, "ALL 52 CELLS", state.show_all_cells) { state.show_all_cells = true; }
     });
-    ScrollArea::vertical().show(ui, |ui| match state.scope {
+    ScrollArea::both().show(ui, |ui| match state.scope {
         EconScope::Node => match node_detail {
             Some(detail) => draw_node_econ(ui, detail, state.show_all_cells, actions),
             None => { ui.label(mono_small("NO NODE ECONOMY SNAPSHOT AVAILABLE", DIM_SLATE)); }

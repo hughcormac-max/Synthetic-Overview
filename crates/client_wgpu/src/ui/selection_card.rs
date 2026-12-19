@@ -14,8 +14,8 @@ use crate::ui::types::{UiAction, UiTarget, UiWindowKind};
 
 const MAX_CARD_WIDTH: f32 = 308.0;
 const MIN_CARD_WIDTH: f32 = 240.0;
-const CARD_OFFSET_X: f32 = -10.0;
-const CARD_OFFSET_Y: f32 = -10.0;
+const CARD_OFFSET_X: f32 = -6.0;
+const CARD_OFFSET_Y: f32 = -6.0;
 
 /// Renders the anchored bottom-right selection card, contextual deep links, and camera footer.
 #[allow(clippy::too_many_arguments)]
@@ -41,9 +41,14 @@ pub fn draw_selection_card(
         .map_or("UNKNOWN", |idx| scene.bodies[idx].node.name);
 
     let avail = ui.available_rect_before_wrap();
-    let max_width = (avail.width() - 20.0).clamp(200.0, MAX_CARD_WIDTH);
+    let cap_w = if avail.width() < 1200.0 { 276.0 } else { MAX_CARD_WIDTH };
+    let max_width = (avail.width() - 20.0).clamp(200.0, cap_w);
     let min_width = MIN_CARD_WIDTH.min(max_width);
-    let max_scroll_h = (avail.height() - 120.0).max(72.0);
+    let max_scroll_h = if avail.height() < 680.0 {
+        (avail.height() * 0.42 - 72.0).max(88.0)
+    } else {
+        (avail.height() - 120.0).max(72.0)
+    };
     let line_count = selected_info.as_ref().map_or(0, |s| s.lines.len() + 2)
         + hovered_info.as_ref().map_or(0, |h| h.lines.len() + 3)
         + usize::from(selected_info.is_none() && hovered_info.is_none()) * 2;
