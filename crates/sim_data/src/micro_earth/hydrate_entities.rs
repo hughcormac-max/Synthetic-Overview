@@ -5,10 +5,8 @@ use std::collections::HashMap;
 
 use bevy_ecs::prelude::{Entity, World};
 use sim_core::{
-    ActorId, ActorLedger, Agent, AgentCoords, AgentId, AssetPresetId, AssetStack, AssetStackId,
-    AssetStackKey, ClassAArchetype, CommsLayer, GovernanceSeat, GovernanceStructure,
-    IdeologyVector, Organisation, OrganisationId, OrganisationKind, PriorityWeights, SeatDomain,
-    SelectorSource, SurfaceNodeId, Temperament, TrialStage,
+    ActorId, AgentId, AssetPresetId, AssetStack, AssetStackId, AssetStackKey, ClassAArchetype,
+    CommsLayer, Organisation, OrganisationId, OrganisationKind, SurfaceNodeId, TrialStage,
 };
 use smallvec::{SmallVec, smallvec};
 
@@ -20,10 +18,15 @@ use crate::micro_earth::hydrate_utilities::{
 };
 pub(super) use crate::micro_earth::hydrate_utilities::insert_utility_networks;
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
+use crate::society_seed::{
+    build_agent, build_country_governance, build_non_state_governance, compute_corp_ledger,
+    compute_country_ledger, country_priorities, non_state_priorities,
+};
 use crate::world_seed::RegimeArchetype;
 
 const MEGACORP_ORG_ID: OrganisationId = OrganisationId(3);
 const JV_ORG_ID: OrganisationId = OrganisationId(4);
+const SUBORG_ORG_ID: OrganisationId = OrganisationId(5);
 
 pub(super) fn spawn_organisations_and_agents(
     world: &mut World,
@@ -37,25 +40,26 @@ pub(super) fn spawn_organisations_and_agents(
             body_id: MICRO_EARTH_BODY_ID,
             node_index: land_indices[idx][0],
         };
-        let mut seats = default_governance(profile.regime_archetype);
-        for seat in &mut seats.seats {
+        let regime = profile.regime_archetype;
+        let seat_count = match regime {
+            RegimeArchetype::Democracy => 4,
+            RegimeArchetype::Autocracy | RegimeArchetype::TradeHub => 3,
+        };
+        let mut governance = build_country_governance(regime, seat_count);
+        for (s_idx, seat) in governance.seats.iter_mut().enumerate() {
             let aid = AgentId(next_agent);
             next_agent += 1;
             seat.occupant = Some(aid);
-            world.spawn(Agent {
-                id: aid,
-                name: format!("{} Official {}", profile.name, aid.0),
-                home_node,
-                coords: AgentCoords {
-                    emp_status: 1, sector: 4, qual: 4, edu: 3, wealth: 3,
-                    attitude: 3, health: 3, age: 2, legal: 4, integration: 2,
-                },
-                ideology: IdeologyVector([0.0; 6]),
-                temperament: Temperament::default(),
-                ledger: ActorLedger { cash_balance: 5.0e6, debt_balance: 0.0, credit_limit: 2.0e6 },
-            });
+            let seed = (u64::from(org_id.0) << 16) ^ (s_idx as u64) ^ 0x51A7;
+            let name = format!("{} Official {}", profile.name, aid.0);
+            world.spawn(build_agent(aid, name, home_node, OrganisationKind::NationState, regime, *seat, seed));
         }
-        seats.validate()?;
+        governance.validate()?;
+        let (rent, floor, buf) = match regime {
+            RegimeArchetype::TradeHub => (0.12, 0.50, 0.38),
+            RegimeArchetype::Autocracy => (0.04, 0.65, 0.50),
+            RegimeArchetype::Democracy => (0.0, 0.65, 0.55),
+        };
         world.spawn(Organisation {
             id: org_id,
             iso_code: Some(profile.iso_a3),
@@ -63,91 +67,99 @@ pub(super) fn spawn_organisations_and_agents(
             kind: OrganisationKind::NationState,
             parent_org_id: None,
             home_nation_id: Some(org_id),
-            ledger: ActorLedger { cash_balance: 5.0e11, debt_balance: 1.0e11, credit_limit: 1.0e12 },
+            ledger: compute_country_ledger(profile),
             equity_shares: SmallVec::new(),
-            priorities: PriorityWeights::default(),
-            governance: seats,
-            rent_seeking: 0.0,
-            utilization_floor: 0.65,
-            target_buffer_ratio: 0.45,
+            priorities: country_priorities(regime),
+            governance,
+            rent_seeking: rent,
+            utilization_floor: floor,
+            target_buffer_ratio: buf,
         });
     }
-    spawn_non_state_orgs(world);
+    spawn_non_state_orgs(world, land_indices, &mut next_agent)?;
     Ok(())
 }
 
-fn spawn_non_state_orgs(world: &mut World) {
-    world.spawn(Organisation {
-        id: MEGACORP_ORG_ID,
-        iso_code: None,
-        name: "Helios Global Corp".to_string(),
-        kind: OrganisationKind::Megacorp,
-        parent_org_id: None,
-        home_nation_id: Some(OrganisationId(0)),
-        ledger: ActorLedger { cash_balance: 2.0e11, debt_balance: 5.0e10, credit_limit: 5.0e11 },
-        equity_shares: smallvec![
-            (ActorId::Organisation(OrganisationId(0)), 0.6),
-            (ActorId::Organisation(OrganisationId(2)), 0.4)
-        ],
-        priorities: PriorityWeights::default(),
-        governance: GovernanceStructure {
-            seats: smallvec![
-                GovernanceSeat { domain: SeatDomain::Executive, power_weight: 0.6, occupant: None, selector_source: SelectorSource::EquityMandate },
-                GovernanceSeat { domain: SeatDomain::TreasuryFinance, power_weight: 0.4, occupant: None, selector_source: SelectorSource::EquityMandate },
-            ],
-            proposer_seat_index: 0,
-        },
-        rent_seeking: 0.85,
-        utilization_floor: 0.15,
-        target_buffer_ratio: 0.20,
-    });
+fn spawn_non_state_orgs(
+    world: &mut World,
+    land_indices: &[Vec<u32>; 3],
+    next_agent: &mut u32,
+) -> Result<(), DataError> {
+    let mc_home = SurfaceNodeId { body_id: MICRO_EARTH_BODY_ID, node_index: land_indices[0][0] };
+    let jv_home = SurfaceNodeId { body_id: MICRO_EARTH_BODY_ID, node_index: land_indices[2][0] };
 
-    world.spawn(Organisation {
-        id: JV_ORG_ID,
-        iso_code: None,
-        name: "Trans-Oceanic JV".to_string(),
-        kind: OrganisationKind::JointVenture,
-        parent_org_id: None,
-        home_nation_id: Some(OrganisationId(2)),
-        ledger: ActorLedger { cash_balance: 8.0e10, debt_balance: 1.0e10, credit_limit: 2.0e11 },
-        equity_shares: smallvec![
-            (ActorId::Organisation(OrganisationId(0)), 0.5),
-            (ActorId::Organisation(OrganisationId(1)), 0.5)
-        ],
-        priorities: PriorityWeights::default(),
-        governance: GovernanceStructure {
-            seats: smallvec![
-                GovernanceSeat { domain: SeatDomain::Executive, power_weight: 0.5, occupant: None, selector_source: SelectorSource::EquityMandate },
-                GovernanceSeat { domain: SeatDomain::OperationsIndustry, power_weight: 0.5, occupant: None, selector_source: SelectorSource::EquityMandate },
-            ],
-            proposer_seat_index: 0,
-        },
-        rent_seeking: 0.35,
-        utilization_floor: 0.40,
-        target_buffer_ratio: 0.35,
-    });
+    let mc_exec = spawn_one_non_state(
+        world, next_agent, MEGACORP_ORG_ID, "Helios Global Corp", OrganisationKind::Megacorp,
+        None, OrganisationId(0), mc_home, 8.0e11,
+        smallvec![(ActorId::Organisation(OrganisationId(0)), 0.6), (ActorId::Organisation(OrganisationId(2)), 0.4)],
+        3, None, 0.85, 0.15, 0.20,
+    )?;
+    spawn_one_non_state(
+        world, next_agent, JV_ORG_ID, "Trans-Oceanic JV", OrganisationKind::JointVenture,
+        None, OrganisationId(2), jv_home, 3.2e11,
+        smallvec![(ActorId::Organisation(OrganisationId(0)), 0.5), (ActorId::Organisation(OrganisationId(1)), 0.5)],
+        2, Some(mc_exec), 0.35, 0.40, 0.35,
+    )?;
+    spawn_one_non_state(
+        world, next_agent, SUBORG_ORG_ID, "IND Industrial Directorate", OrganisationKind::SubOrg,
+        Some(OrganisationId(0)), OrganisationId(0), mc_home, 1.5e11,
+        smallvec![(ActorId::Organisation(OrganisationId(0)), 1.0)],
+        2, None, 0.05, 0.62, 0.48,
+    )?;
+    Ok(())
 }
 
-fn default_governance(regime: RegimeArchetype) -> GovernanceStructure {
-    let seats = match regime {
-        RegimeArchetype::Democracy => smallvec![
-            GovernanceSeat { domain: SeatDomain::Executive, power_weight: 0.30, occupant: None, selector_source: SelectorSource::CohortMandate },
-            GovernanceSeat { domain: SeatDomain::LegislatureBoard, power_weight: 0.30, occupant: None, selector_source: SelectorSource::CohortMandate },
-            GovernanceSeat { domain: SeatDomain::TreasuryFinance, power_weight: 0.20, occupant: None, selector_source: SelectorSource::HierarchicalAppointment },
-            GovernanceSeat { domain: SeatDomain::SecurityMilitary, power_weight: 0.20, occupant: None, selector_source: SelectorSource::PeerCooptation },
-        ],
-        RegimeArchetype::Autocracy => smallvec![
-            GovernanceSeat { domain: SeatDomain::Executive, power_weight: 0.55, occupant: None, selector_source: SelectorSource::PeerCooptation },
-            GovernanceSeat { domain: SeatDomain::SecurityMilitary, power_weight: 0.25, occupant: None, selector_source: SelectorSource::HierarchicalAppointment },
-            GovernanceSeat { domain: SeatDomain::OperationsIndustry, power_weight: 0.20, occupant: None, selector_source: SelectorSource::HierarchicalAppointment },
-        ],
-        RegimeArchetype::TradeHub => smallvec![
-            GovernanceSeat { domain: SeatDomain::Executive, power_weight: 0.40, occupant: None, selector_source: SelectorSource::EquityMandate },
-            GovernanceSeat { domain: SeatDomain::TreasuryFinance, power_weight: 0.35, occupant: None, selector_source: SelectorSource::EquityMandate },
-            GovernanceSeat { domain: SeatDomain::OperationsIndustry, power_weight: 0.25, occupant: None, selector_source: SelectorSource::CohortMandate },
-        ],
-    };
-    GovernanceStructure { seats, proposer_seat_index: 0 }
+#[allow(clippy::too_many_arguments)]
+fn spawn_one_non_state(
+    world: &mut World,
+    next_agent: &mut u32,
+    id: OrganisationId,
+    name: &str,
+    kind: OrganisationKind,
+    parent_org_id: Option<OrganisationId>,
+    home_nation_id: OrganisationId,
+    home_node: SurfaceNodeId,
+    book_value: f64,
+    equity_shares: SmallVec<[(ActorId, f64); 8]>,
+    seat_count: usize,
+    interlock_seat_1: Option<AgentId>,
+    rent_seeking: f32,
+    utilization_floor: f32,
+    target_buffer_ratio: f32,
+) -> Result<AgentId, DataError> {
+    let mut governance = build_non_state_governance(kind, seat_count);
+    let mut exec_id = AgentId(0);
+    for (s_idx, seat) in governance.seats.iter_mut().enumerate() {
+        if s_idx == 1 && let Some(shared) = interlock_seat_1 {
+            seat.occupant = Some(shared);
+            continue;
+        }
+        let aid = AgentId(*next_agent);
+        *next_agent += 1;
+        if s_idx == 0 {
+            exec_id = aid;
+        }
+        seat.occupant = Some(aid);
+        let seed = (u64::from(id.0) << 16) ^ (s_idx as u64) ^ 0xBEEF;
+        world.spawn(build_agent(aid, format!("{name} Director {}", aid.0), home_node, kind, RegimeArchetype::TradeHub, *seat, seed));
+    }
+    governance.validate()?;
+    world.spawn(Organisation {
+        id,
+        iso_code: None,
+        name: name.to_string(),
+        kind,
+        parent_org_id,
+        home_nation_id: Some(home_nation_id),
+        ledger: compute_corp_ledger(book_value),
+        equity_shares,
+        priorities: non_state_priorities(kind),
+        governance,
+        rent_seeking,
+        utilization_floor,
+        target_buffer_ratio,
+    });
+    Ok(exec_id)
 }
 
 /// Spawns all 21 Class A archetypes, core T1..T3 supply chains, optional `Trial1b` T4
@@ -267,7 +279,17 @@ fn spawn_one_role(
         compute_fulfillment: 1.0,
         stored_energy_gwh: 0.0,
         equipment_stock: if archetype == ClassAArchetype::MilitaryBase { 100.0 } else { 0.0 },
-        equity_shares: smallvec![(ActorId::Organisation(owner), 1.0)],
+        equity_shares: match owner {
+            MEGACORP_ORG_ID => smallvec![
+                (ActorId::Organisation(OrganisationId(0)), 0.6),
+                (ActorId::Organisation(OrganisationId(2)), 0.4),
+            ],
+            JV_ORG_ID => smallvec![
+                (ActorId::Organisation(OrganisationId(0)), 0.5),
+                (ActorId::Organisation(OrganisationId(1)), 0.5),
+            ],
+            _ => smallvec![(ActorId::Organisation(owner), 1.0)],
+        },
         is_network_gateway: is_gateway,
         has_civil_kyc_registry: archetype == ClassAArchetype::CivicAdmin,
         has_kyc_banking: archetype == ClassAArchetype::FinancialHub,

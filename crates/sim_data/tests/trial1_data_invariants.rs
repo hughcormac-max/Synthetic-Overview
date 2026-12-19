@@ -161,7 +161,7 @@ fn micro_earth_320_covers_all_28_primitives_and_hydrates_deterministically() {
         assert_eq!(seen_a.len(), ClassAArchetype::COUNT);
 
         let org_count = world_a.query::<&Organisation>().iter(&world_a).count();
-        assert_eq!(org_count, 5);
+        assert_eq!(org_count, 6);
         assert_eq!(world_a.resource::<SurfaceLogisticsGraph>().chokepoints.len(), 2);
 
         assert_eq!(

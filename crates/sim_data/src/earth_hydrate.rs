@@ -23,8 +23,11 @@ use crate::earth_hydrate_assets::{build_utility_networks, hydrate_earth_asset_st
 use crate::earth_hydrate_logistics::{
     build_earth_logistics_graph, classify_earth_hubs, spawn_earth_fleet_pools,
 };
-use crate::earth_hydrate_orgs::spawn_country_orgs;
+use crate::earth_hydrate_orgs::{
+    reassign_non_state_assets, reassign_non_state_fleets, spawn_earth_orgs,
+};
 use crate::earth_seed::{DataError, EarthSeed};
+use crate::society_seed::compute_node_household_cash;
 use crate::solar_system::{EARTH_ID, first_pass_solar_system};
 use crate::solver_configs::{build_economy_solver_config, build_logistics_solver_config};
 use crate::world_seed::{CountrySeedProfile, CountrySeedTable, EarthWorldSeed, NO_SOVEREIGN_COUNTRY};
@@ -157,19 +160,21 @@ pub fn hydrate_earth_32k_world(
 
     let (node_entities, country_home) =
         spawn_earth_nodes(&mut world, bundle, &lattice, spatial_neighbors)?;
-    let iso_map = spawn_country_orgs(&mut world, &bundle.countries, &country_home)?;
+    let org_roster = spawn_earth_orgs(&mut world, &bundle.countries, &country_home)?;
     let chokepoints = resolve_chokepoints(
         EARTH_ID,
         &bundle.earth_seed,
         Some(&voronoi),
         &catalog.chokepoints,
         250.0,
-        |iso| iso_map.get(iso).copied(),
+        |iso| org_roster.iso_map.get(iso).copied(),
     )?;
 
     let hub_tiers = classify_earth_hubs(bundle, &lattice, &voronoi);
     hydrate_earth_asset_stacks(&mut world, bundle, catalog, &voronoi, &hub_tiers, &node_entities);
+    reassign_non_state_assets(&mut world, &org_roster);
     spawn_earth_fleet_pools(&mut world, bundle, &country_home);
+    reassign_non_state_fleets(&mut world, &org_roster);
     let logistics = build_earth_logistics_graph(
         bundle, catalog, &lattice, &voronoi, &hub_tiers, chokepoints,
     );
@@ -206,6 +211,13 @@ fn spawn_earth_nodes(
             None
         };
         let cohort = build_node_cohort(wrec.population, sov_org, &bundle.countries)?;
+        let household_cash = sov_org.map_or(
+            HouseholdCashPools { by_wealth_bucket: [0.0; 5] },
+            |org| {
+                let profile = &bundle.countries.countries[org.0 as usize];
+                compute_node_household_cash(wrec.population, profile.gdp_per_capita_ppp, &profile.wealth)
+            },
+        );
         let culture = sov_org.map(|o| sim_core::CultureId(o.0 as u16));
         let entity = world
             .spawn((
@@ -241,7 +253,7 @@ fn spawn_earth_nodes(
                     local_grp: (wrec.population as f64) * 20_000.0,
                     life_support_fulfillment: 1.0,
                     consumer_fulfillment: 1.0,
-                    household_cash: HouseholdCashPools { by_wealth_bucket: [0.0; 5] },
+                    household_cash,
                 },
                 NodeSociety {
                     sovereign_org_id: sov_org,
