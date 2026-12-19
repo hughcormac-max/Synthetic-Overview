@@ -31,7 +31,10 @@ pub(crate) mod society_fmt;
 #[cfg(test)]
 mod society_tests;
 pub mod spatial_grid;
+pub mod telemetry_detail;
+pub(crate) mod telemetry_detail_read;
 pub(crate) mod time_fmt;
+pub mod ui;
 pub mod world_driver;
 
 pub use app::ClientApp;

@@ -10,6 +10,7 @@ use sim_core::{
 
 use crate::logistics_cache::{LogisticsOverlayCache, NodeLogisticsSnapshot};
 use crate::society_cache::{MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot};
+use crate::telemetry_detail::{AgentCardSnapshot, GovernanceSummarySnapshot};
 
 /// Uniform bone-white telemetry neutral RGB (`TelemetryLens::BoneWhite`).
 pub const BONE_WHITE_RGB: [f32; 3] = [0.92, 0.90, 0.85];
@@ -98,6 +99,8 @@ pub struct EarthTelemetryCache {
     pub node_cohorts: Vec<NodeCohortSnapshot>,
     pub orgs: Vec<OrgInspectorSnapshot>,
     pub macro_summary: Option<MacroSummarySnapshot>,
+    pub agents: Vec<AgentCardSnapshot>,
+    pub governance_summary: Option<GovernanceSummarySnapshot>,
 }
 
 /// Pure scalar inputs for evaluating a single node's `SolarPowerGrid` color.

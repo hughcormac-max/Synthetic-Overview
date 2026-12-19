@@ -138,6 +138,8 @@ pub fn build_hydrated_earth_telemetry(
         node_cohorts: Vec::new(),
         orgs: Vec::new(),
         macro_summary: None,
+        agents: Vec::new(),
+        governance_summary: None,
     }
 }
 
@@ -167,6 +169,8 @@ pub fn build_fallback_earth_telemetry(earth_seed: Option<&EarthSeed>) -> EarthTe
         node_cohorts: Vec::new(),
         orgs: Vec::new(),
         macro_summary: None,
+        agents: Vec::new(),
+        governance_summary: None,
     }
 }
 
