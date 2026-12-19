@@ -1,10 +1,16 @@
+use std::f64::consts::PI;
+
 use glam::DVec3;
 
 /// Per-face grid resolution (`6 * 16 * 16 = 1,536` spatial cells per body).
 const GRID_RES: usize = 16;
 const TOTAL_CELLS: usize = 6 * GRID_RES * GRID_RES;
 
-/// Threshold below which direct prefix iteration over `lod_ordered` beats cell sampling.
+/// Conservative max angular radius (rad) from any `16 x 16` cube-face cell center to its corners
+/// (strictly above `atan(sqrt(2) / 16) = 0.08816 rad` at the face center).
+const CELL_MAX_RADIUS_RAD: f64 = 0.095;
+
+/// Threshold below which direct prefix iteration over `lod_ordered` beats cell filtering.
 const DIRECT_SCAN_LOD_THRESHOLD: u32 = 128;
 
 /// Spatial index entry for one canonical Fibonacci `SurfaceNode`.
@@ -19,6 +25,7 @@ pub struct GridNodeEntry {
 #[derive(Debug, Clone)]
 pub struct BodySpatialGrid {
     cells: Vec<Vec<GridNodeEntry>>,
+    cell_centers: Vec<DVec3>,
     lod_ordered: Vec<GridNodeEntry>,
 }
 
@@ -26,6 +33,7 @@ impl BodySpatialGrid {
     /// Builds a cube-face spatial grid from canonical `unit_positions` and their progressive `lod_order`.
     pub fn from_lod_order(unit_positions: &[DVec3], lod_order: &[u32]) -> Self {
         let mut cells: Vec<Vec<GridNodeEntry>> = (0..TOTAL_CELLS).map(|_| Vec::new()).collect();
+        let cell_centers = build_cell_centers();
         let mut lod_ordered = Vec::with_capacity(lod_order.len());
 
         for (rank, &node_index) in lod_order.iter().enumerate() {
@@ -42,11 +50,15 @@ impl BodySpatialGrid {
             lod_ordered.push(entry);
         }
 
-        Self { cells, lod_ordered }
+        Self {
+            cells,
+            cell_centers,
+            lod_ordered,
+        }
     }
 
     /// Visits candidate nodes with `lod_rank < visible_lod_count` within `angular_radius_rad`
-    /// of `hit_dir_local`, crossing cube-face seams smoothly without allocating.
+    /// of `hit_dir_local`, crossing cube-face seams and corners without allocating.
     pub fn query_visible(
         &self,
         hit_dir_local: DVec3,
@@ -67,47 +79,53 @@ impl BodySpatialGrid {
         }
 
         let dir = hit_dir_local.normalize_or_zero();
-        if dir.length_squared() < 0.5 {
+        if !dir.is_finite() || dir.length_squared() < 0.5 || !angular_radius_rad.is_finite() {
             return;
         }
 
-        let (t1, t2) = tangent_basis(dir);
-        let cell_step = 1.4 / GRID_RES as f64;
-        let half_steps = ((angular_radius_rad / cell_step).ceil() as i32).clamp(1, 5);
-        let mut visited = [false; TOTAL_CELLS];
+        let cos_thresh = (angular_radius_rad.max(0.0) + CELL_MAX_RADIUS_RAD)
+            .min(PI)
+            .cos();
 
-        for iy in -half_steps..=half_steps {
-            for ix in -half_steps..=half_steps {
-                let sample =
-                    (dir + t1 * (f64::from(ix) * cell_step) + t2 * (f64::from(iy) * cell_step))
-                        .normalize();
-                let idx = cell_index(sample);
-                if visited[idx] {
-                    continue;
+        for (cell, &cell_center) in self.cells.iter().zip(&self.cell_centers) {
+            if cell.is_empty() || cell_center.dot(dir) < cos_thresh {
+                continue;
+            }
+            // Entries in each cell are inserted in strictly increasing `lod_rank` order.
+            for entry in cell {
+                if entry.lod_rank >= visible_lod_count {
+                    break;
                 }
-                visited[idx] = true;
-
-                // Entries in each cell are inserted in strictly increasing `lod_rank` order.
-                for entry in &self.cells[idx] {
-                    if entry.lod_rank >= visible_lod_count {
-                        break;
-                    }
-                    visit(entry);
-                }
+                visit(entry);
             }
         }
     }
 }
 
-fn tangent_basis(dir: DVec3) -> (DVec3, DVec3) {
-    let ref_axis = if dir.z.abs() < 0.9 {
-        DVec3::Z
-    } else {
-        DVec3::X
+fn build_cell_centers() -> Vec<DVec3> {
+    let mut centers = Vec::with_capacity(TOTAL_CELLS);
+    for face in 0..6 {
+        for iv in 0..GRID_RES {
+            let v_mid = ((iv as f64 + 0.5) / GRID_RES as f64) * 2.0 - 1.0;
+            for iu in 0..GRID_RES {
+                let u_mid = ((iu as f64 + 0.5) / GRID_RES as f64) * 2.0 - 1.0;
+                centers.push(cube_face_dir(face, u_mid, v_mid));
+            }
+        }
+    }
+    centers
+}
+
+fn cube_face_dir(face: usize, u: f64, v: f64) -> DVec3 {
+    let raw = match face {
+        0 => DVec3::new(1.0, -v, -u),
+        1 => DVec3::new(-1.0, -v, u),
+        2 => DVec3::new(u, 1.0, v),
+        3 => DVec3::new(u, -1.0, -v),
+        4 => DVec3::new(u, -v, 1.0),
+        _ => DVec3::new(u, v, -1.0),
     };
-    let t1 = dir.cross(ref_axis).normalize();
-    let t2 = dir.cross(t1).normalize();
-    (t1, t2)
+    raw.normalize()
 }
 
 fn cell_index(dir: DVec3) -> usize {
