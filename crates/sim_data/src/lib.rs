@@ -10,6 +10,7 @@ mod earth_hydrate_assets;
 mod earth_hydrate_logistics;
 mod earth_hydrate_orgs;
 mod earth_hydrate_roles;
+mod earth_hydrate_suborgs;
 pub mod earth_seed;
 mod logistics_seed;
 pub mod micro_earth;

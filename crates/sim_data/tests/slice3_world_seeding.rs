@@ -5,11 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use sim_core::{
-    Agent, AgentId, AssetStack, CohortAxis, CohortGrid, CommodityId, CommodityTier,
-    GovernanceSolverConfig, MacroSolverConfig, NationOrgRollups, NodeEconomy, NodeSociety,
-    OperatingPermitTable, Organisation, OrganisationId, OrganisationKind, ResourceCategory,
-    ScalarFleetPool, SelectorSource, SocietySolverConfig, SubOrgDivergenceState, TrialStage,
-    compute_world_state_hash, step_daily_governance, step_daily_macro, step_daily_society,
+    ActorId, Agent, AgentId, AssetStack, CohortAxis, CohortGrid, CommodityId, CommodityTier,
+    DivergenceStatus, GovernanceSolverConfig, MacroSolverConfig, NationOrgRollups, NodeEconomy,
+    NodeSociety, OperatingPermitTable, Organisation, OrganisationId, OrganisationKind,
+    ResourceCategory, ScalarFleetPool, SelectorSource, SocietySolverConfig, SubOrgDivergenceState,
+    TrialStage, compute_world_state_hash, step_daily_governance, step_daily_macro,
+    step_daily_society,
 };
 use sim_data::{
     BalanceCatalog, build_and_hydrate_micro_earth, hydrate_earth_32k_world, load_earth_32k_bundle,
@@ -78,10 +79,20 @@ fn verify_society_invariants(world: &mut bevy_ecs::prelude::World, label: &str) 
         }
     }
 
-    // Verify all SubOrg parents reference existing NationStates.
+    // Verify all SubOrg parents reference existing NationStates or Megacorps with 100% parent equity.
     for org in world.query::<&Organisation>().iter(world) {
         if let Some(pid) = org.parent_org_id {
-            assert_eq!(org_kinds.get(&pid), Some(&OrganisationKind::NationState), "{label}: invalid SubOrg parent {pid:?}");
+            assert!(
+                matches!(org_kinds.get(&pid), Some(OrganisationKind::NationState | OrganisationKind::Megacorp)),
+                "{label}: invalid SubOrg parent {pid:?} ({:?})",
+                org_kinds.get(&pid)
+            );
+            if org.kind == OrganisationKind::SubOrg {
+                assert_eq!(org.equity_shares.len(), 1, "{label}: SubOrg {} must have single parent equity", org.name);
+                let (holder, weight) = org.equity_shares[0];
+                assert_eq!(holder, ActorId::Organisation(pid), "{label}: SubOrg {} equity holder mismatch", org.name);
+                assert!((weight - 1.0).abs() <= 1.0e-6, "{label}: SubOrg {} equity weight {weight}", org.name);
+            }
         }
     }
 
@@ -100,7 +111,16 @@ fn verify_society_invariants(world: &mut bevy_ecs::prelude::World, label: &str) 
     }
     assert!(inhabited_with_cash > 0, "{label}: expected inhabited nodes with cash");
 
-    // Verify non-state AssetStack & ScalarFleetPool ownership and equity sums.
+    let (non_state_stacks, non_state_fleets) = verify_asset_and_fleet_ownership(world, &org_kinds, label);
+    let interlocking_agents = seat_counts.values().filter(|&&c| c >= 2).count();
+    SocietyStats { nations, megacorps, jvs, suborgs, interlocking_agents, non_state_stacks, non_state_fleets }
+}
+
+fn verify_asset_and_fleet_ownership(
+    world: &mut bevy_ecs::prelude::World,
+    org_kinds: &HashMap<OrganisationId, OrganisationKind>,
+    label: &str,
+) -> (usize, usize) {
     let mut non_state_stacks = 0usize;
     let mut stack_count = 0usize;
     let mut seen_non_state_owners = HashSet::new();
@@ -108,11 +128,12 @@ fn verify_society_invariants(world: &mut bevy_ecs::prelude::World, label: &str) 
         stack_count += 1;
         let eq_sum: f64 = stack.equity_shares.iter().map(|(_, w)| *w).sum();
         assert!((eq_sum - 1.0).abs() <= 1.0e-6, "{label}: stack {:?} equity sum {eq_sum}", stack.id);
-        if let Some(&kind) = org_kinds.get(&stack.key.owner_org_id)
-            && matches!(kind, OrganisationKind::Megacorp | OrganisationKind::JointVenture)
-        {
-            non_state_stacks += 1;
-            seen_non_state_owners.insert(stack.key.owner_org_id);
+        if let Some(&kind) = org_kinds.get(&stack.key.owner_org_id) {
+            assert_ne!(kind, OrganisationKind::SubOrg, "{label}: SubOrg must own zero AssetStacks ({:?})", stack.id);
+            if matches!(kind, OrganisationKind::Megacorp | OrganisationKind::JointVenture) {
+                non_state_stacks += 1;
+                seen_non_state_owners.insert(stack.key.owner_org_id);
+            }
         }
     }
     let indexed: usize = world.query::<&NodeEconomy>().iter(world).map(|e| e.assets.len()).sum();
@@ -123,13 +144,13 @@ fn verify_society_invariants(world: &mut bevy_ecs::prelude::World, label: &str) 
     for pool in world.query::<&ScalarFleetPool>().iter(world) {
         let eq_sum: f64 = pool.equity_shares.iter().map(|(_, w)| *w).sum();
         assert!((eq_sum - 1.0).abs() <= 1.0e-6, "{label}: fleet {:?} equity sum {eq_sum}", pool.id);
-        if matches!(org_kinds.get(&pool.owner_org_id), Some(OrganisationKind::Megacorp | OrganisationKind::JointVenture)) {
+        let owner_kind = org_kinds.get(&pool.owner_org_id);
+        assert_ne!(owner_kind, Some(&OrganisationKind::SubOrg), "{label}: SubOrg must own zero ScalarFleetPools ({:?})", pool.id);
+        if matches!(owner_kind, Some(OrganisationKind::Megacorp | OrganisationKind::JointVenture)) {
             non_state_fleets += 1;
         }
     }
-
-    let interlocking_agents = seat_counts.values().filter(|&&c| c >= 2).count();
-    SocietyStats { nations, megacorps, jvs, suborgs, interlocking_agents, non_state_stacks, non_state_fleets }
+    (non_state_stacks, non_state_fleets)
 }
 
 #[test]
@@ -171,7 +192,8 @@ fn earth_32k_slice3_society_seeding_invariants() {
     assert_eq!(stats.nations, 209, "expected 209 sovereign nations");
     assert_eq!(stats.megacorps, 6, "expected 6 global Megacorps");
     assert_eq!(stats.jvs, 3, "expected 3 international JointVentures");
-    assert_eq!(stats.suborgs, 4, "expected 4 SubOrgs");
+    assert_eq!(stats.suborgs, 36, "expected 36 SubOrgs");
+    assert!((30..=40).contains(&stats.suborgs), "expected 30..=40 SubOrgs, got {}", stats.suborgs);
     assert!(stats.interlocking_agents >= 4, "expected >=4 interlocking agents, got {}", stats.interlocking_agents);
     assert!(stats.non_state_stacks >= 50, "expected >=50 non-state stacks, got {}", stats.non_state_stacks);
     assert!(stats.non_state_fleets >= 4, "expected >=4 non-state fleets, got {}", stats.non_state_fleets);
@@ -346,4 +368,34 @@ fn earth_32k_slice3_solver_stepping_1d() {
         "USA day1: cash={:.2} debt={:.2} cred={:.2} exec={}",
         usa_ledger.cash_balance, usa_ledger.debt_balance, usa_ledger.credit_limit, seat_agent.name
     );
+
+    let org_names: HashMap<OrganisationId, String> = world
+        .query::<&Organisation>()
+        .iter(&world)
+        .map(|o| (o.id, o.name.clone()))
+        .collect();
+    let div = world.resource::<SubOrgDivergenceState>();
+    assert_eq!(div.by_org.len(), 36, "expected 36 SubOrgDivergenceState entries, got {}", div.by_org.len());
+    let (mut loyal_count, mut tense_count, mut frictional_count) = (0usize, 0usize, 0usize);
+    let mut max_score = 0.0_f32;
+    let mut min_score = 1.0_f32;
+    for (oid, rec) in &div.by_org {
+        let s = rec.divergence_score;
+        max_score = max_score.max(s);
+        min_score = min_score.min(s);
+        match rec.status {
+            DivergenceStatus::Frictional => frictional_count += 1,
+            DivergenceStatus::Loyal if s >= 0.35 => tense_count += 1,
+            DivergenceStatus::Loyal => loyal_count += 1,
+            DivergenceStatus::Autonomous => {}
+        }
+        println!("  suborg [{:?}] {} score={s:.4} status={:?}", oid.0, org_names[oid], rec.status);
+    }
+    println!(
+        "suborg divergence summary: total={} loyal={loyal_count} tense={tense_count} frictional={frictional_count} min={min_score:.4} max={max_score:.4}",
+        div.by_org.len()
+    );
+    assert!(max_score > 0.35, "expected max divergence > 0.35, got {max_score}");
+    assert!(frictional_count >= 1, "expected >= 1 frictional SubOrg, got {frictional_count}");
+    assert!(loyal_count >= 15, "expected >= 15 loyal SubOrgs, got {loyal_count}");
 }
