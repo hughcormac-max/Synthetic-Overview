@@ -124,11 +124,11 @@ pub(crate) fn seed_balanced_stockpiles(
             let target_kt = (base_t * pop_scale * hub_mult).max(1.0);
             let max_cap_kt = 2.0 * target_kt;
 
-            // Deterministic mild tilt in [0.78, 1.22] around target so trade flows
-            // while keeping spot price ratios well inside [0.40, 2.50].
+            // Deterministic mild tilt in [0.72, 1.28] around target so trade flows
+            // while keeping spot price ratios well inside [0.55, 1.85].
             let hash = splitmix64(node_seed ^ ((cat_idx as u64) << 8) ^ (tier_idx as u64));
             let unit = (hash & 0xFFFF) as f64 / 65_535.0;
-            let fill_factor = 0.78 + 0.44 * unit;
+            let fill_factor = 0.72 + 0.56 * unit;
             let current_kt = (target_kt * fill_factor).clamp(0.0, max_cap_kt);
 
             let pb = p_base[cat_idx][tier_idx];

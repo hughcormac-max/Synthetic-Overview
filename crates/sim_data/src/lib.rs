@@ -13,6 +13,7 @@ mod earth_hydrate_roles;
 pub mod earth_seed;
 mod logistics_seed;
 pub mod micro_earth;
+mod society_seed;
 pub mod solar_system;
 pub mod solver_configs;
 pub mod world_seed;

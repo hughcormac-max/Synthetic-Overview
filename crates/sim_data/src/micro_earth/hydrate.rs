@@ -23,6 +23,7 @@ use crate::micro_earth::hydrate_logistics::{
     classify_micro_hubs, insert_micro_logistics_graph, spawn_micro_fleet_pools,
 };
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
+use crate::society_seed::compute_node_household_cash;
 use crate::solar_system::SUN_ID;
 use crate::solver_configs::{build_economy_solver_config, build_logistics_solver_config};
 use crate::world_seed::NO_SOVEREIGN_COUNTRY;
@@ -171,6 +172,13 @@ fn spawn_one_surface_node(
 
     let sov_org = (wrec.sovereign_country_idx != NO_SOVEREIGN_COUNTRY)
         .then(|| OrganisationId(u32::from(wrec.sovereign_country_idx)));
+    let household_cash = sov_org.map_or(
+        HouseholdCashPools { by_wealth_bucket: [0.0; 5] },
+        |org| {
+            let profile = &fixture.countries.countries[org.0 as usize];
+            compute_node_household_cash(wrec.population, profile.gdp_per_capita_ppp, &profile.wealth)
+        },
+    );
 
     let entity = world
         .spawn((
@@ -206,9 +214,7 @@ fn spawn_one_surface_node(
                 local_grp: (wrec.population as f64) * 25_000.0,
                 life_support_fulfillment: 1.0,
                 consumer_fulfillment: 1.0,
-                household_cash: HouseholdCashPools {
-                    by_wealth_bucket: [1.0e5, 3.0e5, 8.0e5, 1.2e6, 2.0e6],
-                },
+                household_cash,
             },
             NodeSociety {
                 sovereign_org_id: sov_org,
