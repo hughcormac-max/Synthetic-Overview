@@ -1,7 +1,9 @@
 //! Actor-held `Global Credits` ledgers, `100%` Priority-Percentage AI weights,
 //! and unified `GovernanceStructure` (`1..6` weighted `GovernanceSeats`).
 
-use bevy_ecs::prelude::Component;
+use std::collections::BTreeMap;
+
+use bevy_ecs::prelude::{Component, Resource};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
@@ -188,4 +190,67 @@ pub struct Organisation {
     pub rent_seeking: f32,
     pub utilization_floor: f32,
     pub target_buffer_ratio: f32,
+}
+
+/// Host sovereign operating permits granted to external `Organisation`s.
+#[derive(Resource, Debug, Clone, PartialEq, Default)]
+pub struct OperatingPermitTable {
+    pub permits: BTreeMap<(OrganisationId, OrganisationId), OperatingPermit>,
+}
+
+impl OperatingPermitTable {
+    /// Returns the `OperatingPermit` granted by `host` to `external` (defaults to `Open`).
+    pub fn permit_for(&self, host: OrganisationId, external: OrganisationId) -> OperatingPermit {
+        self.permits
+            .get(&(host, external))
+            .copied()
+            .unwrap_or(OperatingPermit::Open)
+    }
+}
+
+/// Schmitt-trigger divergence state of a `SubOrg` relative to its parent `Organisation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum DivergenceStatus {
+    #[default]
+    Loyal,
+    Frictional,
+    Autonomous,
+}
+
+/// Hysteresis-tracked divergence record for a single `SubOrg`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct SubOrgDivergenceRecord {
+    pub status: DivergenceStatus,
+    pub divergence_score: f32,
+    pub locked_until_day: u64,
+}
+
+/// ECS resource storing Schmitt-trigger divergence state for all tracked `SubOrg`s.
+#[derive(Resource, Debug, Clone, PartialEq, Default)]
+pub struct SubOrgDivergenceState {
+    pub by_org: BTreeMap<OrganisationId, SubOrgDivergenceRecord>,
+}
+
+/// Category of discrete governance decision evaluated by coalition majority vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GovernanceProposalKind {
+    CapitalAllocation,
+    FleetExpansion,
+    WelfareTransfer,
+    PolicyShift,
+}
+
+/// Discrete proposal evaluated against an `Organisation`'s weighted `GovernanceSeats`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GovernanceProposal {
+    pub org_id: OrganisationId,
+    pub kind: GovernanceProposalKind,
+    pub stance_vector: [f32; 6],
+}
+
+/// Result of a coalition majority vote over weighted `GovernanceSeats`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct CoalitionVoteOutcome {
+    pub approval_weight: f32,
+    pub passed: bool,
 }

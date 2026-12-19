@@ -18,6 +18,7 @@ pub mod economy_solver;
 pub mod ephemeris;
 pub mod fibonacci;
 pub mod governance;
+pub mod governance_solver;
 pub mod logistics;
 pub mod logistics_solver;
 pub mod macro_solver;
@@ -52,8 +53,14 @@ pub use fibonacci::{
     small_body_node_count, tier_node_count, unit_pos_to_lat_lon_deg,
 };
 pub use governance::{
-    ActorLedger, GovernanceSeat, GovernanceStructure, HouseholdCashPools, OperatingPermit,
-    Organisation, OrganisationKind, PriorityWeights, SeatDomain, SelectorSource,
+    ActorLedger, CoalitionVoteOutcome, DivergenceStatus, GovernanceProposal,
+    GovernanceProposalKind, GovernanceSeat, GovernanceStructure, HouseholdCashPools,
+    OperatingPermit, OperatingPermitTable, Organisation, OrganisationKind, PriorityWeights,
+    SeatDomain, SelectorSource, SubOrgDivergenceRecord, SubOrgDivergenceState,
+};
+pub use governance_solver::{
+    GovernanceSolverConfig, GovernanceStepSummary, compute_effective_stance, dot_stance,
+    evaluate_coalition_vote, normalize_stance, step_daily_governance, update_suborg_divergence,
 };
 pub use logistics::{
     CargoBatch, ChokepointInstance, ChokepointKind, ChokepointStatus, StalledCargoEntry,
