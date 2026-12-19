@@ -13,7 +13,10 @@ use sim_data::BalanceCatalog;
 use crate::checks::{CheckContext, evaluate_world_checks};
 use crate::fixtures::{LoadedFixture, hydrate_fixture, load_catalog, load_fixture};
 use crate::slice2_checks::Slice2RunTelemetry;
-use crate::step_loops::{step_contract_days, step_slice2_days, step_utility_days};
+use crate::slice3_checks::Slice3RunTelemetry;
+use crate::step_loops::{
+    step_contract_days, step_slice2_days, step_slice3_days, step_utility_days,
+};
 use crate::utility_checks::UtilityRunTelemetry;
 
 /// Fixture dataset selector for `sim_soak`.
@@ -41,6 +44,7 @@ struct PassOutput {
     daily_metrics: Vec<SoakStepMetrics>,
     utility: Option<UtilityRunTelemetry>,
     slice2: Option<Slice2RunTelemetry>,
+    slice3: Option<Slice3RunTelemetry>,
     has_hydrated_nodes: bool,
     final_state_hash: u64,
 }
@@ -76,7 +80,8 @@ pub fn run_soak(config: &SoakConfig<'_>) -> Result<SoakReport, String> {
         is_micro_earth: config.fixture == FixtureKind::MicroEarth,
         has_hydrated_nodes: primary.has_hydrated_nodes,
         utility: primary.utility,
-        slice2: primary.slice2,
+        slice2: primary.slice2.as_ref(),
+        slice3: primary.slice3.as_ref(),
     };
     let checks = evaluate_world_checks(&mut primary.world, &check_ctx);
 
@@ -108,19 +113,25 @@ fn run_single_pass(
     record_daily: bool,
 ) -> Result<PassOutput, String> {
     let (mut world, has_hydrated_nodes) = hydrate_fixture(loaded, catalog)?;
-    let (daily_metrics, utility, slice2) = match config.slice_gate {
+    let (daily_metrics, utility, slice2, slice3) = match config.slice_gate {
         SliceGate::Slice0Contract => (
             step_contract_days(&mut world, config, record_daily)?,
+            None,
             None,
             None,
         ),
         SliceGate::Slice1Utility30d => {
             let (daily, util) = step_utility_days(&mut world, config, record_daily)?;
-            (daily, Some(util), None)
+            (daily, Some(util), None, None)
         }
-        SliceGate::Slice2Logistics365d | SliceGate::Slice3Equilibrium5yr => {
+        SliceGate::Slice2Logistics365d => {
             let (daily, util, s2) = step_slice2_days(&mut world, config, bounds, record_daily)?;
-            (daily, Some(util), Some(s2))
+            (daily, Some(util), Some(s2), None)
+        }
+        SliceGate::Slice3Equilibrium5yr => {
+            let (daily, util, s2, s3) =
+                step_slice3_days(&mut world, config, bounds, record_daily)?;
+            (daily, Some(util), Some(s2), Some(s3))
         }
     };
 
@@ -133,6 +144,7 @@ fn run_single_pass(
         daily_metrics,
         utility,
         slice2,
+        slice3,
         has_hydrated_nodes,
         final_state_hash,
     })

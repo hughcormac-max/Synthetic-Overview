@@ -2,6 +2,42 @@
 
 use sim_core::{InvariantCheckResult, SliceGate, SoakAcceptanceBounds};
 
+/// Neumaier compensated floating-point accumulator preventing `O(N * eps)` drift.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct NeumaierSum {
+    sum: f64,
+    comp: f64,
+}
+
+impl NeumaierSum {
+    /// Adds `value` into the compensated sum.
+    pub fn add(&mut self, value: f64) {
+        let t = self.sum + value;
+        if self.sum.abs() >= value.abs() {
+            self.comp += (self.sum - t) + value;
+        } else {
+            self.comp += (value - t) + self.sum;
+        }
+        self.sum = t;
+    }
+
+    /// Returns the compensated total.
+    pub fn total(self) -> f64 {
+        self.sum + self.comp
+    }
+
+    /// Returns `(self - other)` preserving both `sum` and `comp` terms before rounding.
+    pub fn diff(self, other: Self) -> f64 {
+        (self.sum - other.sum) + (self.comp - other.comp)
+    }
+
+    /// Constructs a `NeumaierSum` from a single scalar value.
+    #[cfg(test)]
+    pub fn from_scalar(value: f64) -> Self {
+        Self { sum: value, comp: 0.0 }
+    }
+}
+
 /// Aggregated hourly Stage 0 utility telemetry collected over a Slice 1+ soak run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UtilityRunTelemetry {
@@ -14,6 +50,7 @@ pub struct UtilityRunTelemetry {
     pub initial_fuel_kt: f64,
     pub final_fuel_kt: f64,
     pub reported_fuel_burned_kt: f64,
+    fuel_burned_acc: NeumaierSum,
 }
 
 impl UtilityRunTelemetry {
@@ -29,6 +66,7 @@ impl UtilityRunTelemetry {
             initial_fuel_kt,
             final_fuel_kt: initial_fuel_kt,
             reported_fuel_burned_kt: 0.0,
+            fuel_burned_acc: NeumaierSum::default(),
         }
     }
 
@@ -50,7 +88,8 @@ impl UtilityRunTelemetry {
             min_propagating_nan(self.min_weighted_power_fulfillment, weighted_power_fulfillment);
         self.min_p0_power_fulfillment =
             min_propagating_nan(self.min_p0_power_fulfillment, p0_power_fulfillment);
-        self.reported_fuel_burned_kt += fuel_burned_kt;
+        self.fuel_burned_acc.add(fuel_burned_kt);
+        self.reported_fuel_burned_kt = self.fuel_burned_acc.total();
     }
 
     /// Finalizes the accumulator with end-of-run total fuel stockpile mass.
