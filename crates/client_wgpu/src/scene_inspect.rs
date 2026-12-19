@@ -13,6 +13,7 @@ use crate::logistics_fmt::{
 };
 use crate::picking::PickTarget;
 use crate::scene::SceneState;
+use crate::society_fmt::format_node_cohort_lines;
 
 /// Inspector telemetry payload for a hovered or selected `PickTarget`.
 #[derive(Debug, Clone)]
@@ -65,6 +66,7 @@ fn inspect_surface_node(scene: &SceneState, id: SurfaceNodeId) -> Option<TargetT
 
     append_earth_seed_lines(scene, id, &mut lines);
     append_earth_socio_lines(scene, id, &mut lines);
+    append_earth_cohort_lines(scene, id, &mut lines);
     append_solar_and_utility_lines(scene, idx, id, unit_pos, &mut lines);
     append_earth_logistics_lines(scene, id, &mut lines);
 
@@ -115,6 +117,15 @@ fn append_earth_socio_lines(scene: &SceneState, id: SurfaceNodeId, lines: &mut V
         meta.admin_status,
     ));
     lines.push(format!("POP  {}", format_population(meta.population)));
+}
+
+fn append_earth_cohort_lines(scene: &SceneState, id: SurfaceNodeId, lines: &mut Vec<String>) {
+    if id.body_id != EARTH_ID {
+        return;
+    }
+    if let Some(cohort) = scene.earth_telemetry.node_cohorts.get(id.node_index as usize) {
+        lines.extend(format_node_cohort_lines(cohort));
+    }
 }
 
 fn append_solar_and_utility_lines(

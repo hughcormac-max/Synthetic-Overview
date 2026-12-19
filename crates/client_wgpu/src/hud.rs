@@ -8,18 +8,19 @@ use egui::{
 use sim_core::{AstroNodeId, BodyKind, SimClock, TelemetryLens};
 
 use crate::lenses::LENS_BUTTONS;
+use crate::org_panel::{ORG_PANEL_WIDTH, OrgPanelState, draw_org_panel};
 use crate::picking::PickTarget;
 use crate::scene::SceneState;
 use crate::scene_inspect::{TargetTelemetry, inspect_target};
 use crate::time_fmt::{format_distance_km, format_sim_utc};
 
-const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(12, 14, 18, 228);
+pub(crate) const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(12, 14, 18, 228);
 const WIDGET_BG: Color32 = Color32::from_rgb(22, 26, 32);
 const WIDGET_HOVER_BG: Color32 = Color32::from_rgb(36, 41, 49);
 const WIDGET_ACTIVE_BG: Color32 = Color32::from_rgb(56, 62, 70);
-const HAIRLINE: Color32 = Color32::from_rgb(74, 80, 88);
-const BONE_WHITE: Color32 = Color32::from_rgb(235, 230, 217);
-const DIM_SLATE: Color32 = Color32::from_rgb(152, 156, 162);
+pub(crate) const HAIRLINE: Color32 = Color32::from_rgb(74, 80, 88);
+pub(crate) const BONE_WHITE: Color32 = Color32::from_rgb(235, 230, 217);
+pub(crate) const DIM_SLATE: Color32 = Color32::from_rgb(152, 156, 162);
 
 /// Time-dilation presets spanning `1 ms/s .. 1 d/s`.
 const TIME_PRESETS: [(&str, f64); 6] = [
@@ -41,6 +42,7 @@ pub struct HudState {
     pub hovered: Option<PickTarget>,
     pub selected: Option<PickTarget>,
     pub body_list_open: bool,
+    pub org_panel: OrgPanelState,
 }
 
 /// User actions emitted by the HUD for `ClientApp` to apply cleanly.
@@ -64,7 +66,13 @@ impl HudState {
             hovered: None,
             selected: None,
             body_list_open: true,
+            org_panel: OrgPanelState::default(),
         }
+    }
+
+    /// Toggles the read-only `Organisation / GovernanceStructure` inspector panel (`ORG` / `KeyO`).
+    pub fn toggle_org_panel(&mut self) {
+        self.org_panel.toggle();
     }
 
     /// Toggles Layer 2 corridor dot-chains and chokepoint/stalled-cargo icon overlays.
@@ -124,6 +132,7 @@ impl HudState {
         if self.body_list_open {
             self.draw_body_list(ui, scene, &mut actions);
         }
+        draw_org_panel(&mut self.org_panel, ui, self.selected, scene);
         self.draw_inspector(ui, camera_dist_km, scene);
         actions
     }
@@ -161,21 +170,16 @@ impl HudState {
                 if mono_button(ui, "CHOKE", self.show_chokepoints) {
                     actions.toggle_chokepoints = true;
                 }
+                if mono_button(ui, "ORG", self.org_panel.open) {
+                    self.toggle_org_panel();
+                }
             });
         });
     }
 
     fn draw_body_list(&self, ui: &mut Ui, scene: &SceneState, actions: &mut HudActions) {
-        let frame = Frame::new()
-            .fill(PANEL_BG)
-            .stroke(Stroke::new(1.0, HAIRLINE))
-            .inner_margin(Margin::symmetric(8, 6));
-
-        Panel::left("body_catalog_panel")
-            .resizable(false)
-            .exact_size(188.0)
-            .frame(frame)
-            .show(ui, |ui| {
+        let frame = Frame::new().fill(PANEL_BG).stroke(Stroke::new(1.0, HAIRLINE)).inner_margin(Margin::symmetric(8, 6));
+        Panel::left("body_catalog_panel").resizable(false).exact_size(188.0).frame(frame).show(ui, |ui| {
                 ui.label(mono_text("SOLAR SYSTEM CATALOG", DIM_SLATE));
                 ui.separator();
                 ScrollArea::vertical().show(ui, |ui| {
@@ -212,13 +216,10 @@ impl HudState {
             .index_of(self.focused_body)
             .map_or("UNKNOWN", |idx| scene.bodies[idx].node.name);
 
-        let frame = Frame::new()
-            .fill(PANEL_BG)
-            .stroke(Stroke::new(1.0, HAIRLINE))
-            .inner_margin(Margin::symmetric(10, 8));
-
+        let frame = Frame::new().fill(PANEL_BG).stroke(Stroke::new(1.0, HAIRLINE)).inner_margin(Margin::symmetric(10, 8));
+        let right_offset = if self.org_panel.open { -(ORG_PANEL_WIDTH + 20.0) } else { -12.0 };
         Area::new(Id::unique("telemetry_inspector"))
-            .anchor(Align2::RIGHT_BOTTOM, [-12.0, -12.0])
+            .anchor(Align2::RIGHT_BOTTOM, [right_offset, -12.0])
             .show(ui.ctx(), |ui| {
                 frame.show(ui, |ui| {
                     ui.set_min_width(260.0);
@@ -261,13 +262,11 @@ fn draw_telemetry_block(ui: &mut Ui, header: &str, info: &TargetTelemetry) {
     }
 }
 
-fn mono_text(text: &str, color: Color32) -> RichText {
-    RichText::new(text)
-        .font(FontId::monospace(11.5))
-        .color(color)
+pub(crate) fn mono_text(text: &str, color: Color32) -> RichText {
+    RichText::new(text).font(FontId::monospace(11.5)).color(color)
 }
 
-fn mono_button(ui: &mut Ui, label: &str, active: bool) -> bool {
+pub(crate) fn mono_button(ui: &mut Ui, label: &str, active: bool) -> bool {
     let fill = if active { WIDGET_ACTIVE_BG } else { WIDGET_BG };
     let stroke = Stroke::new(1.0, if active { BONE_WHITE } else { HAIRLINE });
     let btn = Button::new(mono_text(label, BONE_WHITE))

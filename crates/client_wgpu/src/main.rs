@@ -11,12 +11,17 @@ mod input;
 mod lenses;
 mod logistics_cache;
 mod logistics_fmt;
+mod org_panel;
 mod picking;
 mod renderer;
 mod scene;
 mod scene_inspect;
 mod scene_load;
 mod scene_render;
+mod society_cache;
+mod society_fmt;
+#[cfg(test)]
+mod society_tests;
 mod spatial_grid;
 mod time_fmt;
 mod world_driver;

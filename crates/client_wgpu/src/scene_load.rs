@@ -135,6 +135,8 @@ pub fn build_hydrated_earth_telemetry(
         country_labels,
         logistics: LogisticsOverlayCache::default(),
         node_logistics: Vec::new(),
+        node_cohorts: Vec::new(),
+        orgs: Vec::new(),
     }
 }
 
@@ -161,6 +163,8 @@ pub fn build_fallback_earth_telemetry(earth_seed: Option<&EarthSeed>) -> EarthTe
         country_labels: HashMap::new(),
         logistics: LogisticsOverlayCache::default(),
         node_logistics: Vec::new(),
+        node_cohorts: Vec::new(),
+        orgs: Vec::new(),
     }
 }
 
