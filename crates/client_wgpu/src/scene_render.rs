@@ -1,7 +1,10 @@
 use glam::{DVec3, Vec2};
 use sim_core::{BodyKind, SurfaceNodeId, TelemetryLens};
+use sim_data::EARTH_ID;
 
 use crate::camera::RteCamera;
+pub use crate::lenses::BONE_WHITE_RGB;
+use crate::lenses::{BodySolarFrame, evaluate_node_lens_color};
 use crate::picking::PickTarget;
 use crate::renderer::geometry::{
     OccluderInstance, append_drop_line_dots, append_ecliptic_grid_dots,
@@ -11,9 +14,6 @@ use crate::renderer::{
     ICON_KIND_PLANET, ICON_KIND_SELECTED, ICON_KIND_STAR, IconInstance, PointInstance,
 };
 use crate::scene::{BodyCache, BodySnapshot, SceneState};
-
-/// Uniform bone-white telemetry neutral RGB (`TelemetryLens::BoneWhite`).
-pub const BONE_WHITE_RGB: [f32; 3] = [0.92, 0.90, 0.85];
 
 /// Canonical screen-space diameter in pixels for planetary/stellar `SurfaceNode` dots.
 pub const SURFACE_NODE_DOT_SIZE_PX: f32 = 2.0;
@@ -51,12 +51,14 @@ pub fn build_draw_lists(
     );
 
     let half_tan = f64::from((camera.fov_y_rad * 0.5).tan());
-    for (body, snap) in scene.bodies.iter().zip(scene.snapshots.iter()) {
+    for (body_idx, (body, snap)) in scene.bodies.iter().zip(scene.snapshots.iter()).enumerate() {
+        let solar_frame = scene.body_solar_frame(body_idx);
         append_body_passes(
             scene,
             &mut lists,
             body,
             snap,
+            &solar_frame,
             camera,
             eye_km,
             viewport_px.y,
@@ -66,24 +68,10 @@ pub fn build_draw_lists(
     }
 
     if let Some(target) = hovered {
-        append_target_icon(
-            scene,
-            &mut lists.icons,
-            target,
-            eye_km,
-            ICON_KIND_HOVER,
-            0.88,
-        );
+        append_target_icon(scene, &mut lists.icons, target, eye_km, ICON_KIND_HOVER, 0.88);
     }
     if let Some(target) = selected {
-        append_target_icon(
-            scene,
-            &mut lists.icons,
-            target,
-            eye_km,
-            ICON_KIND_SELECTED,
-            1.0,
-        );
+        append_target_icon(scene, &mut lists.icons, target, eye_km, ICON_KIND_SELECTED, 1.0);
     }
 
     lists
@@ -95,6 +83,7 @@ fn append_body_passes(
     lists: &mut FrameDrawLists,
     body: &BodyCache,
     snap: &BodySnapshot,
+    solar_frame: &BodySolarFrame,
     camera: &RteCamera,
     eye_km: DVec3,
     viewport_h: f32,
@@ -121,7 +110,7 @@ fn append_body_passes(
         14,
         [0.64, 0.66, 0.69, 0.32],
     );
-    append_body_surface_nodes(&mut lists.points, body, snap, eye_km, lens);
+    append_body_surface_nodes(scene, &mut lists.points, body, snap, solar_frame, eye_km, lens);
 
     // Pass 3: Central AstroNode SDF beacon pulled forward of body's own occlusion sphere.
     let pull_dir = center_rte.normalize_or_zero();
@@ -195,9 +184,11 @@ fn append_orbit_dots(
 }
 
 fn append_body_surface_nodes(
+    scene: &SceneState,
     out: &mut Vec<PointInstance>,
     body: &BodyCache,
     snap: &BodySnapshot,
+    solar_frame: &BodySolarFrame,
     eye_km: DVec3,
     lens: TelemetryLens,
 ) {
@@ -209,22 +200,35 @@ fn append_body_surface_nodes(
     let radius_km = body.node.radius_km;
     let center_km = snap.heliocentric_km;
     let orient = snap.orientation;
-    let size_px = SURFACE_NODE_DOT_SIZE_PX;
+    let is_earth = body.node.id == EARTH_ID;
 
     out.reserve(count);
     for rank in 0..count {
-        let n_world = orient * body.lod_unit_positions[rank];
-        let world_pos = center_km + n_world * radius_km;
-        let pos_rte = (world_pos - eye_km).as_vec3();
-        let rgb = match lens {
-            TelemetryLens::BoneWhite => BONE_WHITE_RGB,
-            TelemetryLens::Geography => body.lod_geo_rgb[rank],
-        };
+        let unit_pos = body.lod_unit_positions[rank];
+        let node_index = body.lod_node_indices[rank];
+        let n_world = orient * unit_pos;
+        let pos_rte = (center_km + n_world * radius_km - eye_km).as_vec3();
+
+        let meta = is_earth
+            .then(|| scene.earth_telemetry.node_meta.get(node_index as usize))
+            .flatten();
+        let utility = is_earth
+            .then(|| scene.earth_telemetry.utility_snapshots.get(node_index as usize))
+            .flatten();
+        let rgb = evaluate_node_lens_color(
+            lens,
+            body.lod_geo_rgb[rank],
+            unit_pos,
+            solar_frame,
+            meta,
+            utility,
+        );
+
         out.push(PointInstance {
             pos_rte: pos_rte.to_array(),
-            size_px,
+            size_px: SURFACE_NODE_DOT_SIZE_PX,
             normal_world: n_world.as_vec3().to_array(),
-            node_id: body.lod_node_indices[rank],
+            node_id: node_index,
             color_rgba: [rgb[0], rgb[1], rgb[2], 0.96],
         });
     }
@@ -246,19 +250,10 @@ fn append_target_icon(
             let center_rte = (scene.snapshots[idx].heliocentric_km - eye_km).as_vec3();
             let pull =
                 center_rte.normalize_or_zero() * (scene.bodies[idx].node.radius_km as f32 * 1.03);
-            (
-                center_rte - pull,
-                if kind == ICON_KIND_SELECTED {
-                    28.0
-                } else {
-                    24.0
-                },
-            )
+            let size = if kind == ICON_KIND_SELECTED { 28.0 } else { 24.0 };
+            (center_rte - pull, size)
         }
-        PickTarget::SurfaceNode(SurfaceNodeId {
-            body_id,
-            node_index,
-        }) => {
+        PickTarget::SurfaceNode(SurfaceNodeId { body_id, node_index }) => {
             let Some(idx) = scene.index_of(body_id) else {
                 return;
             };
@@ -270,14 +265,8 @@ fn append_target_icon(
             let n_world = snap.orientation * unit_pos;
             let world_pos = snap.heliocentric_km + n_world * cache.node.radius_km;
             let rte = (world_pos - eye_km).as_vec3();
-            (
-                rte * 0.994,
-                if kind == ICON_KIND_SELECTED {
-                    20.0
-                } else {
-                    16.0
-                },
-            )
+            let size = if kind == ICON_KIND_SELECTED { 20.0 } else { 16.0 };
+            (rte * 0.994, size)
         }
     };
 
