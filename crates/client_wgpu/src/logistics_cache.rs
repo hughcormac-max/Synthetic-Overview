@@ -4,7 +4,7 @@ use glam::DVec3;
 use sim_core::{
     ChokepointId, ChokepointKind, ChokepointStatus, CommodityTier, CorridorId, EARTH_NODE_COUNT,
     NodeEconomy, OrganisationId, ResourceCategory, StockpileGrid, SurfaceLogisticsGraph,
-    TransportMode,
+    SurfaceNodeId, TransportMode,
 };
 use sim_data::{EARTH_ID, lat_lon_deg_to_unit_pos};
 
@@ -300,10 +300,33 @@ pub fn apply_graph_to_node_snapshots(
     }
 }
 
-/// Ensures Earth's O(1) node-logistics buffer is sized for `EARTH_NODE_COUNT`.
-pub fn ensure_earth_logistics_len(snapshots: &mut Vec<NodeLogisticsSnapshot>) {
-    if snapshots.len() < EARTH_NODE_COUNT as usize {
-        snapshots.resize_with(EARTH_NODE_COUNT as usize, NodeLogisticsSnapshot::default);
+/// Syncs Earth `LogisticsOverlayCache` and per-node `NodeLogisticsSnapshot`s from ECS iterators.
+pub fn sync_earth_logistics_from_iter<'a>(
+    economies: impl Iterator<Item = (SurfaceNodeId, &'a NodeEconomy)>,
+    graph: Option<&SurfaceLogisticsGraph>,
+    overlay: &mut LogisticsOverlayCache,
+    node_snapshots: &mut Vec<NodeLogisticsSnapshot>,
+) -> bool {
+    let mut has_any = false;
+    if node_snapshots.len() < EARTH_NODE_COUNT as usize {
+        node_snapshots.resize_with(EARTH_NODE_COUNT as usize, NodeLogisticsSnapshot::default);
     }
+    for (node_id, econ) in economies {
+        if node_id.body_id == EARTH_ID
+            && let Some(slot) = node_snapshots.get_mut(node_id.node_index as usize)
+        {
+            slot.set_from_economy(econ);
+            has_any = true;
+        }
+    }
+    if let Some(g) = graph {
+        extract_logistics_overlay(g, overlay);
+        apply_graph_to_node_snapshots(g, node_snapshots);
+        has_any = true;
+    }
+    if !has_any {
+        node_snapshots.clear();
+    }
+    has_any
 }
 

@@ -250,8 +250,40 @@ fn hydrated_earth_bundle_runs_hourly_utilities_and_populates_telemetry_cache() {
 
     let target = PickTarget::SurfaceNode(SurfaceNodeId { body_id: EARTH_ID, node_index: inhabited_idx });
     let info = inspect_target(&scene, target).expect("hydrated earth node telemetry");
-    for prefix in ["SOV  ", "POP  ", "SOL  ", "PWR  ", "CMP  "] {
+    for prefix in ["SOV  ", "POP  ", "SOL  ", "PWR  ", "CMP  ", "LOG  ", "COR  "] {
         assert!(info.lines.iter().any(|l| l.starts_with(prefix)), "missing {prefix}");
+    }
+}
+
+#[test]
+fn daily_economy_and_logistics_trigger_every_twenty_four_hourly_steps_and_refresh_cache() {
+    let base_scene = SceneState::new();
+    let Some(earth_seed) = base_scene.earth_seed else {
+        return;
+    };
+    let bundle = build_synthetic_earth_bundle(earth_seed);
+    let mut scene = SceneState::from_earth_bundle(Some(&bundle));
+    scene.enable_default_daily_solvers_for_test();
+    assert_eq!(scene.daily_step_epoch(), 0);
+    assert_eq!(scene.earth_telemetry.logistics.chokepoints.len(), 13);
+
+    scene.set_time_scale(HOURLY_TICK_SEC).expect("valid hourly scale");
+    for _ in 0..23 {
+        scene.step(1.0);
+    }
+    assert_eq!(scene.daily_step_epoch(), 0, "daily step must wait until 24th hourly tick");
+
+    scene.step(1.0);
+    assert_eq!(scene.daily_step_epoch(), 1, "daily step must fire on 24th hourly tick");
+    assert_eq!(scene.earth_telemetry.logistics.chokepoints.len(), 13);
+    assert_eq!(scene.earth_telemetry.node_logistics.len(), EARTH_NODE_COUNT as usize);
+    for snap in &scene.earth_telemetry.node_logistics {
+        assert!(snap.local_logistics_throughput.is_finite());
+        assert!(snap.stalled_cargo_kt.is_finite() && snap.stalled_cargo_kt >= 0.0);
+        for cell in &snap.top_stockpiles {
+            assert!(cell.current_kt.is_finite() && cell.current_kt >= 0.0);
+            assert!(cell.potential_spot.is_finite() && cell.potential_pipeline.is_finite());
+        }
     }
 }
 

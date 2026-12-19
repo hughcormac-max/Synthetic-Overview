@@ -1,25 +1,34 @@
 use std::fmt;
 
 use sim_core::{
-    AstroNode, AstroNodeId, AstroPosition, HOURLY_TICK_SEC, NodeEconomy, NodeSpatial,
-    NodeUtilitySnapshot, SimClock, SimError, SurfaceLogisticsGraph, TrialStage,
-    UtilitySolverConfig, UtilityStepTelemetry, build_simulation_world, step_ephemeris,
+    AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig, HOURLY_TICK_SEC,
+    LogisticsSolverConfig, NodeEconomy, NodeSpatial, NodeUtilitySnapshot, SimClock, SimError,
+    SurfaceLogisticsGraph, TrialStage, UtilitySolverConfig, UtilityStepTelemetry,
+    build_simulation_world, step_daily_economy, step_daily_logistics, step_ephemeris,
     step_hourly_utilities,
 };
 use sim_data::{BalanceCatalog, EARTH_ID, Earth32kSeedBundle, hydrate_earth_32k_world};
 
 use crate::logistics_cache::{
-    LogisticsOverlayCache, NodeLogisticsSnapshot, apply_graph_to_node_snapshots,
-    ensure_earth_logistics_len, extract_logistics_overlay,
+    LogisticsOverlayCache, NodeLogisticsSnapshot, sync_earth_logistics_from_iter,
 };
 
 /// Maximum hourly utility solver sub-steps executed during a single render frame.
 pub const MAX_UTILITY_STEPS_PER_FRAME: u32 = 24;
 
+/// Number of hourly utility sub-steps per daily economy and logistics step.
+pub const HOURS_PER_DAILY_STEP: u32 = 24;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct StepCounts {
+    hourly: u32,
+    daily: u32,
+}
+
 enum WorldOp<'a> {
     Step {
         dt_sec: f64,
-        result: &'a mut Result<u32, SimError>,
+        result: &'a mut Result<StepCounts, SimError>,
     },
     ReadClock {
         out: &'a mut SimClock,
@@ -41,6 +50,8 @@ enum WorldOp<'a> {
         node_snapshots: &'a mut Vec<NodeLogisticsSnapshot>,
         populated: &'a mut bool,
     },
+    #[cfg(test)]
+    EnableDefaultDailySolvers,
 }
 
 /// Encapsulates the `sim_core` ECS world behind a strict typed boundary without exposing ECS types.
@@ -49,6 +60,7 @@ pub struct SimWorldHandle {
     clock_cache: SimClock,
     position_scratch: Vec<(AstroNodeId, AstroPosition)>,
     utility_step_epoch: u64,
+    daily_step_epoch: u64,
     has_utility_solver: bool,
 }
 
@@ -57,6 +69,7 @@ impl fmt::Debug for SimWorldHandle {
         f.debug_struct("SimWorldHandle")
             .field("clock", &self.clock_cache)
             .field("utility_step_epoch", &self.utility_step_epoch)
+            .field("daily_step_epoch", &self.daily_step_epoch)
             .field("has_utility_solver", &self.has_utility_solver)
             .finish_non_exhaustive()
     }
@@ -80,22 +93,13 @@ impl SimWorldHandle {
             None => build_simulation_world(bodies),
         };
         let has_utility_solver = world.contains_resource::<UtilitySolverConfig>();
-        if let Err(err) = step_ephemeris(&mut world, 0.0) {
-            log::warn!("Initial step_ephemeris failed: {err}");
-        }
-        let initial_epoch = if has_utility_solver {
-            match step_hourly_utilities(&mut world) {
-                Ok(_) => 1,
-                Err(err) => {
-                    log::warn!("Initial step_hourly_utilities failed: {err}");
-                    0
-                }
-            }
-        } else {
-            0
-        };
+        warn_on_err("Initial step_ephemeris", step_ephemeris(&mut world, 0.0));
+        let initial_epoch = u64::from(
+            has_utility_solver
+                && warn_on_err("Initial step_hourly_utilities", step_hourly_utilities(&mut world)),
+        );
 
-        let mut hourly_accum_sec = 0.0_f64;
+        let (mut hourly_accum_sec, mut hours_since_daily) = (0.0_f64, 0_u32);
         let driver: Box<dyn FnMut(WorldOp<'_>)> = Box::new(move |op| match op {
             WorldOp::Step { dt_sec, result } => {
                 let prev_sim = world.resource::<SimClock>().sim_time_sec;
@@ -104,18 +108,28 @@ impl SimWorldHandle {
                     return;
                 }
                 if !has_utility_solver {
-                    *result = Ok(0);
+                    *result = Ok(StepCounts::default());
                     return;
                 }
                 let dt = (world.resource::<SimClock>().sim_time_sec - prev_sim).max(0.0);
                 let sub_steps = advance_hourly_accumulator(&mut hourly_accum_sec, dt);
+                let mut daily = 0_u32;
                 for _ in 0..sub_steps {
                     if let Err(err) = step_hourly_utilities(&mut world) {
                         *result = Err(err);
                         return;
                     }
+                    if advance_daily_accumulator(&mut hours_since_daily, 1) > 0 {
+                        if world.contains_resource::<EconomySolverConfig>() {
+                            warn_on_err("step_daily_economy", step_daily_economy(&mut world));
+                        }
+                        if world.contains_resource::<LogisticsSolverConfig>() {
+                            warn_on_err("step_daily_logistics", step_daily_logistics(&mut world));
+                        }
+                        daily += 1;
+                    }
                 }
-                *result = Ok(sub_steps);
+                *result = Ok(StepCounts { hourly: sub_steps, daily });
             }
             WorldOp::ReadClock { out } => *out = *world.resource::<SimClock>(),
             WorldOp::TogglePause => world.resource_mut::<SimClock>().toggle_pause(),
@@ -137,34 +151,37 @@ impl SimWorldHandle {
                     });
             }
             WorldOp::ReadEarthLogistics { overlay, node_snapshots, populated } => {
-                let mut has_any = false;
-                ensure_earth_logistics_len(node_snapshots);
                 let mut q = world.query::<(&NodeSpatial, &NodeEconomy)>();
-                for (spatial, econ) in q.iter(&world) {
-                    if spatial.id.body_id == EARTH_ID
-                        && let Some(slot) = node_snapshots.get_mut(spatial.id.node_index as usize)
-                    {
-                        slot.set_from_economy(econ);
-                        has_any = true;
-                    }
-                }
-                if let Some(graph) = world.get_resource::<SurfaceLogisticsGraph>() {
-                    extract_logistics_overlay(graph, overlay);
-                    apply_graph_to_node_snapshots(graph, node_snapshots);
-                    has_any = true;
-                }
-                if !has_any {
-                    node_snapshots.clear();
-                }
-                *populated = has_any;
+                let graph = world.get_resource::<SurfaceLogisticsGraph>();
+                *populated = sync_earth_logistics_from_iter(
+                    q.iter(&world).map(|(s, e)| (s.id, e)),
+                    graph,
+                    overlay,
+                    node_snapshots,
+                );
+            }
+            #[cfg(test)]
+            WorldOp::EnableDefaultDailySolvers => {
+                world.init_resource::<EconomySolverConfig>();
+                world.init_resource::<sim_core::ConstructionQueue>();
+                world.init_resource::<LogisticsSolverConfig>();
             }
         });
+        Self::from_driver(driver, count, initial_epoch, has_utility_solver)
+    }
 
+    fn from_driver(
+        driver: Box<dyn FnMut(WorldOp<'_>)>,
+        body_count: usize,
+        utility_step_epoch: u64,
+        has_utility_solver: bool,
+    ) -> Self {
         let mut handle = Self {
             driver,
             clock_cache: SimClock::default(),
-            position_scratch: Vec::with_capacity(count),
-            utility_step_epoch: initial_epoch,
+            position_scratch: Vec::with_capacity(body_count),
+            utility_step_epoch,
+            daily_step_epoch: 0,
             has_utility_solver,
         };
         handle.refresh_clock();
@@ -179,22 +196,32 @@ impl SimWorldHandle {
         self.utility_step_epoch
     }
 
+    pub fn daily_step_epoch(&self) -> u64 {
+        self.daily_step_epoch
+    }
+
     pub fn has_utility_solver(&self) -> bool {
         self.has_utility_solver
     }
 
-    /// Advances `SimClock`, ephemeris positions, and capped hourly utility sub-steps.
+    #[cfg(test)]
+    pub fn enable_default_daily_solvers_for_test(&mut self) {
+        (self.driver)(WorldOp::EnableDefaultDailySolvers);
+    }
+
+    /// Advances `SimClock`, ephemeris, capped hourly utilities, and 24-hour daily economy/logistics.
     pub fn step(&mut self, real_dt_sec: f64) -> Result<(), SimError> {
-        let mut result = Ok(0);
-        (self.driver)(WorldOp::Step {
-            dt_sec: real_dt_sec,
-            result: &mut result,
-        });
+        let mut result = Ok(StepCounts::default());
+        (self.driver)(WorldOp::Step { dt_sec: real_dt_sec, result: &mut result });
         self.refresh_clock();
         match result {
-            Ok(utility_steps) => {
-                if utility_steps > 0 {
+            Ok(counts) => {
+                if counts.hourly > 0 {
                     self.utility_step_epoch = self.utility_step_epoch.saturating_add(1);
+                }
+                if counts.daily > 0 {
+                    self.daily_step_epoch =
+                        self.daily_step_epoch.saturating_add(u64::from(counts.daily));
                 }
                 Ok(())
             }
@@ -273,6 +300,23 @@ pub fn advance_hourly_accumulator(hourly_accum_sec: &mut f64, sim_dt_sec: f64) -
     steps
 }
 
+/// Advances the hourly counter by `hourly_steps` and returns how many 24-hour daily cycles elapsed.
+pub fn advance_daily_accumulator(hours_since_daily: &mut u32, hourly_steps: u32) -> u32 {
+    let total = hours_since_daily.saturating_add(hourly_steps);
+    *hours_since_daily = total % HOURS_PER_DAILY_STEP;
+    total / HOURS_PER_DAILY_STEP
+}
+
+fn warn_on_err<T>(label: &str, res: Result<T, SimError>) -> bool {
+    match res {
+        Ok(_) => true,
+        Err(err) => {
+            log::warn!("{label} failed: {err}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,5 +331,21 @@ mod tests {
         let steps = advance_hourly_accumulator(&mut accum, HOURLY_TICK_SEC * 50.0 + 420.0);
         assert_eq!(steps, MAX_UTILITY_STEPS_PER_FRAME);
         assert!((accum - 420.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn daily_accumulator_triggers_every_twenty_four_hourly_steps() {
+        let mut hours = 0_u32;
+        for _ in 0..23 {
+            assert_eq!(advance_daily_accumulator(&mut hours, 1), 0);
+        }
+        assert_eq!(hours, 23);
+        assert_eq!(advance_daily_accumulator(&mut hours, 1), 1);
+        assert_eq!(hours, 0);
+
+        assert_eq!(advance_daily_accumulator(&mut hours, 24), 1);
+        assert_eq!(hours, 0);
+        assert_eq!(advance_daily_accumulator(&mut hours, 50), 2);
+        assert_eq!(hours, 2);
     }
 }
