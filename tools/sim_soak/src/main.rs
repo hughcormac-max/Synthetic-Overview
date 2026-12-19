@@ -6,10 +6,15 @@ mod checks;
 mod fixtures;
 mod report;
 mod runner;
+mod slice2_checks;
+mod slice2_telemetry;
+mod step_loops;
 mod utility_checks;
 
 #[cfg(test)]
 mod checks_tests;
+#[cfg(test)]
+mod slice2_checks_tests;
 
 use std::path::PathBuf;
 
@@ -50,6 +55,9 @@ struct Args {
     #[arg(long, default_value_t = 0)]
     slice_gate: u8,
 
+    #[arg(long, default_value_t = 24)]
+    utility_hours_per_day: u32,
+
     #[arg(long, default_value_t = false)]
     determinism_check: bool,
 
@@ -73,6 +81,14 @@ fn main() {
         }
     };
 
+    if !(1..=24).contains(&args.utility_hours_per_day) {
+        eprintln!(
+            "sim_soak error: invalid --utility-hours-per-day {} (expected 1..=24)",
+            args.utility_hours_per_day
+        );
+        std::process::exit(2);
+    }
+
     let config = SoakConfig {
         fixture: match args.fixture {
             CliFixture::MicroEarth => FixtureKind::MicroEarth,
@@ -85,6 +101,7 @@ fn main() {
         balance_override: args.balance_override.as_deref(),
         days: args.days,
         slice_gate: gate,
+        utility_hours_per_day: args.utility_hours_per_day,
         determinism_check: args.determinism_check,
         record_daily_hashes: args.json_out.is_some() || args.csv_out.is_some(),
     };

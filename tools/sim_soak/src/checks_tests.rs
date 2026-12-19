@@ -49,6 +49,7 @@ fn run_slice1_checks(
         is_micro_earth: true,
         has_hydrated_nodes: true,
         utility: telemetry,
+        slice2: None,
     };
     evaluate_world_checks(world, &ctx)
 }
@@ -186,6 +187,7 @@ fn run_soak_micro_earth_slice1_passes_with_determinism_trial1a_and_trial1b() {
             balance_override: None,
             days: 2,
             slice_gate: SliceGate::Slice1Utility30d,
+            utility_hours_per_day: 24,
             determinism_check: true,
             record_daily_hashes: false,
         };
@@ -216,6 +218,7 @@ fn run_soak_micro_earth_slice0_contract_remains_passing() {
         balance_override: None,
         days: 2,
         slice_gate: SliceGate::Slice0Contract,
+        utility_hours_per_day: 24,
         determinism_check: true,
         record_daily_hashes: true,
     };

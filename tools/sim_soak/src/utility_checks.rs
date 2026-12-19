@@ -90,18 +90,8 @@ pub fn append_slice1_utility_checks(
     checks.push(check_air_gap_isolation(&t, bounds));
     checks.push(check_weighted_fulfillment(&t, bounds));
     checks.push(check_p0_fulfillment(&t, bounds));
-    checks.push(check_fuel_conservation(&t, bounds));
-
-    if matches!(
-        slice_gate,
-        SliceGate::Slice2Logistics365d | SliceGate::Slice3Equilibrium5yr
-    ) {
-        checks.push(InvariantCheckResult {
-            name: format!("slice_gate_deferred_bounds_{slice_gate:?}"),
-            passed: true,
-            observed: "Slice 1 utility invariants enforced; Slice 2-3 solvers pending".to_string(),
-            bound: format!("life_support>={:.2}", bounds.min_life_support_fulfillment),
-        });
+    if slice_gate == SliceGate::Slice1Utility30d {
+        checks.push(check_fuel_conservation(&t, bounds));
     }
 }
 
