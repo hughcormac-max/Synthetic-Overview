@@ -23,7 +23,7 @@ use crate::micro_earth::hydrate_logistics::{
     classify_micro_hubs, insert_micro_logistics_graph, spawn_micro_fleet_pools,
 };
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
-use crate::society_seed::compute_node_household_cash;
+use crate::society_seed::{CREDIT_PER_USD, compute_node_household_cash};
 use crate::solar_system::SUN_ID;
 use crate::solver_configs::{
     build_default_operating_permits, build_economy_solver_config,
@@ -222,7 +222,7 @@ fn spawn_one_surface_node(
                 stockpiles,
                 assets: Vec::new(),
                 local_logistics_throughput: if geo.substrate == SurfaceDomain::Lithic { 100.0 } else { 0.0 },
-                local_grp: (wrec.population as f64) * 25_000.0,
+                local_grp: (wrec.population as f64) * 25_000.0 * CREDIT_PER_USD,
                 life_support_fulfillment: 1.0,
                 consumer_fulfillment: 1.0,
                 household_cash,

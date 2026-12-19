@@ -28,7 +28,7 @@ use crate::earth_hydrate_orgs::{
     reassign_non_state_assets, reassign_non_state_fleets, spawn_earth_orgs,
 };
 use crate::earth_seed::{DataError, EarthSeed};
-use crate::society_seed::compute_node_household_cash;
+use crate::society_seed::{CREDIT_PER_USD, compute_node_household_cash};
 use crate::solar_system::{EARTH_ID, first_pass_solar_system};
 use crate::solver_configs::{
     build_default_operating_permits, build_economy_solver_config,
@@ -267,7 +267,11 @@ fn spawn_earth_nodes(
                     stockpiles: StockpileGrid::boxed_default(),
                     assets: Vec::new(),
                     local_logistics_throughput: if geo.substrate == SurfaceDomain::Lithic { 100.0 } else { 0.0 },
-                    local_grp: (wrec.population as f64) * 20_000.0,
+                    local_grp: (wrec.population as f64)
+                        * sov_org.map_or(20_000.0, |o| {
+                            bundle.countries.countries[o.0 as usize].gdp_per_capita_ppp.max(1_000.0)
+                        })
+                        * CREDIT_PER_USD,
                     life_support_fulfillment: 1.0,
                     consumer_fulfillment: 1.0,
                     household_cash,

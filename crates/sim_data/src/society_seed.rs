@@ -31,6 +31,52 @@ const AUTOCRACY_ISOS: &[[u8; 3]] = &[
 
 const WEALTH_BUCKET_MULTS: [f64; 5] = [0.25, 0.55, 1.00, 2.10, 5.20];
 
+/// Conversion anchor from real-world USD to `commodities.ron` Global Credits (`1 Cr ~ $10,000 USD`).
+pub(crate) const CREDIT_PER_USD: f64 = 1.0e-4;
+
+/// Returns a concise human-readable seat title matched to organisation kind and seat domain.
+pub(crate) const fn seat_role_title(kind: OrganisationKind, domain: SeatDomain) -> &'static str {
+    match kind {
+        OrganisationKind::NationState => match domain {
+            SeatDomain::Executive => "Head of State",
+            SeatDomain::LegislatureBoard => "Legislature",
+            SeatDomain::TreasuryFinance => "Treasury",
+            SeatDomain::SecurityMilitary => "Defense",
+            SeatDomain::OperationsIndustry => "Industry",
+            SeatDomain::ScienceCompute => "Science",
+            SeatDomain::CivicMedia => "Civic",
+        },
+        OrganisationKind::Megacorp | OrganisationKind::JointVenture => match domain {
+            SeatDomain::Executive => "CEO",
+            SeatDomain::LegislatureBoard => "Board Chair",
+            SeatDomain::TreasuryFinance => "CFO",
+            SeatDomain::OperationsIndustry => "COO",
+            SeatDomain::ScienceCompute => "CTO",
+            SeatDomain::SecurityMilitary => "CSO",
+            SeatDomain::CivicMedia => "Comms",
+        },
+        OrganisationKind::SubOrg => match domain {
+            SeatDomain::Executive => "Director",
+            SeatDomain::OperationsIndustry => "Operations",
+            SeatDomain::TreasuryFinance => "Finance",
+            SeatDomain::SecurityMilitary => "Security",
+            SeatDomain::ScienceCompute => "Research",
+            SeatDomain::LegislatureBoard => "Oversight",
+            SeatDomain::CivicMedia => "Public Affairs",
+        },
+    }
+}
+
+/// Returns a short display prefix (up to two whitespace-delimited words) for non-state agent names.
+pub(crate) fn short_org_brand(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some(a), Some(b)) => format!("{a} {b}"),
+        (Some(a), None) => a.to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
 /// Classifies effective `RegimeArchetype` deterministically without mutating `earth_countries.ron`.
 pub(crate) fn effective_regime(iso_a3: [u8; 3], fallback: RegimeArchetype) -> RegimeArchetype {
     if fallback != RegimeArchetype::Democracy {
@@ -50,26 +96,27 @@ pub(crate) fn find_country_by_iso(countries: &CountrySeedTable, iso: [u8; 3]) ->
     countries.countries.iter().position(|c| c.iso_a3 == iso)
 }
 
-/// Scales a sovereign `ActorLedger` from population and PPP GDP per capita.
+/// Scales a sovereign `ActorLedger` from population and PPP GDP per capita in Global Credits.
 pub(crate) fn compute_country_ledger(profile: &CountrySeedProfile) -> ActorLedger {
-    let gdp = profile.gdp_per_capita_ppp.max(1_000.0) * (profile.target_pop_2030.max(500) as f64);
-    let cash_balance = (gdp * 0.04).clamp(1.0e8, 2.5e13);
-    let debt_balance = (gdp * 0.02).clamp(0.0, 1.5e13);
-    let credit_limit = (gdp * 0.25).clamp(5.0e8, 1.0e14);
+    let gdp_usd = profile.gdp_per_capita_ppp.max(1_000.0) * (profile.target_pop_2030.max(500) as f64);
+    let gdp_cr = gdp_usd * CREDIT_PER_USD;
+    let cash_balance = (gdp_cr * 0.12).clamp(1.0e4, 2.5e9);
+    let debt_balance = (gdp_cr * 0.08).clamp(0.0, 1.5e9);
+    let credit_limit = (gdp_cr * 0.35).clamp(5.0e4, 1.0e10);
     ActorLedger { cash_balance, debt_balance, credit_limit }
 }
 
-/// Scales a non-state organisation `ActorLedger` from book value.
-pub(crate) fn compute_corp_ledger(book_value: f64) -> ActorLedger {
-    let bv = book_value.max(1.0e9);
+/// Scales a non-state organisation `ActorLedger` from USD book value into Global Credits.
+pub(crate) fn compute_corp_ledger(book_value_usd: f64) -> ActorLedger {
+    let bv_cr = (book_value_usd * CREDIT_PER_USD).max(1.0e5);
     ActorLedger {
-        cash_balance: bv * 0.25,
-        debt_balance: bv * 0.12,
-        credit_limit: bv * 0.65,
+        cash_balance: bv_cr * 0.25,
+        debt_balance: bv_cr * 0.12,
+        credit_limit: bv_cr * 0.65,
     }
 }
 
-/// Builds realistic per-node `HouseholdCashPools` skewed by wealth marginal shares.
+/// Builds realistic per-node `HouseholdCashPools` in Global Credits skewed by wealth marginals.
 pub(crate) fn compute_node_household_cash(
     population: u64,
     gdp_per_capita_ppp: f64,
@@ -78,7 +125,7 @@ pub(crate) fn compute_node_household_cash(
     if population == 0 {
         return HouseholdCashPools { by_wealth_bucket: [0.0; 5] };
     }
-    let total_cash = (population as f64) * gdp_per_capita_ppp.max(1_000.0) * 0.15;
+    let total_cash = (population as f64) * gdp_per_capita_ppp.max(1_000.0) * CREDIT_PER_USD * 0.02;
     let mut raw = [0.0_f64; 5];
     let mut denom = 0.0_f64;
     for i in 0..5 {
@@ -230,9 +277,9 @@ pub(crate) fn build_agent(
     let ideology = build_agent_ideology(kind, regime, seat.selector_source, seat.domain, seed);
     let temperament = build_agent_temperament(kind, regime, seed);
     let (wealth, cash, credit) = match kind {
-        OrganisationKind::Megacorp => (4, 8.0e7, 4.0e7),
-        OrganisationKind::JointVenture => (4, 4.0e7, 2.0e7),
-        _ => (3, 5.0e6, 2.0e6),
+        OrganisationKind::Megacorp => (4, 8.0e3, 4.0e3),
+        OrganisationKind::JointVenture => (4, 4.0e3, 2.0e3),
+        _ => (3, 5.0e2, 2.0e2),
     };
     Agent {
         id,

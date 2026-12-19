@@ -20,7 +20,8 @@ pub(super) use crate::micro_earth::hydrate_utilities::insert_utility_networks;
 use crate::micro_earth::topology::MICRO_EARTH_BODY_ID;
 use crate::society_seed::{
     build_agent, build_country_governance, build_non_state_governance, compute_corp_ledger,
-    compute_country_ledger, country_priorities, non_state_priorities,
+    compute_country_ledger, country_priorities, non_state_priorities, seat_role_title,
+    short_org_brand,
 };
 use crate::world_seed::RegimeArchetype;
 
@@ -51,7 +52,8 @@ pub(super) fn spawn_organisations_and_agents(
             next_agent += 1;
             seat.occupant = Some(aid);
             let seed = (u64::from(org_id.0) << 16) ^ (s_idx as u64) ^ 0x51A7;
-            let name = format!("{} Official {}", profile.name, aid.0);
+            let iso = String::from_utf8_lossy(&profile.iso_a3);
+            let name = format!("{iso} {}", seat_role_title(OrganisationKind::NationState, seat.domain));
             world.spawn(build_agent(aid, name, home_node, OrganisationKind::NationState, regime, *seat, seed));
         }
         governance.validate()?;
@@ -141,7 +143,8 @@ fn spawn_one_non_state(
         }
         seat.occupant = Some(aid);
         let seed = (u64::from(id.0) << 16) ^ (s_idx as u64) ^ 0xBEEF;
-        world.spawn(build_agent(aid, format!("{name} Director {}", aid.0), home_node, kind, RegimeArchetype::TradeHub, *seat, seed));
+        let agent_name = format!("{} {}", short_org_brand(name), seat_role_title(kind, seat.domain));
+        world.spawn(build_agent(aid, agent_name, home_node, kind, RegimeArchetype::TradeHub, *seat, seed));
     }
     governance.validate()?;
     world.spawn(Organisation {

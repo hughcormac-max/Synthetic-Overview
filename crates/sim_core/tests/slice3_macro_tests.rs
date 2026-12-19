@@ -502,3 +502,48 @@ fn household_wages_progressive_tax_welfare_transfers_and_basket_consumption() {
         host_ledger.credit_limit
     );
 }
+
+#[test]
+fn distress_risk_spread_is_clamped_and_credit_limit_damps_without_cliff() {
+    let mut world = World::new();
+    let goods_t1 = cid(ResourceCategory::Goods, CommodityTier::T1);
+    let mut presets = HashMap::new();
+    presets.insert(AssetPresetId(810), MacroPresetSpec {
+        preset_id: AssetPresetId(810), archetype: ClassAArchetype::Manufacturer,
+        output: AssetOutput::Stockpile(goods_t1), output_rate: 1.0, inputs: SmallVec::new(),
+        daily_wage_bill_per_unit: 0.0, daily_maintenance_per_unit: 0.0, book_value_per_unit: 1_000.0,
+    });
+    world.insert_resource(MacroSolverConfig {
+        presets,
+        host_corp_tax_rate: 0.0,
+        domicile_repatriation_tax_rate: 0.0,
+        ..MacroSolverConfig::default()
+    });
+
+    // Simulate legacy over-leveraged org: debt >> new collateralized credit limit.
+    let initial_cash = 10_000.0;
+    let initial_debt = 1_000_000.0;
+    let initial_limit = 500_000.0;
+    spawn_org(
+        &mut world, ORG_CORP, OrganisationKind::Megacorp, None,
+        initial_cash, initial_debt, initial_limit, 0.0, 0.30, 0.0,
+    );
+    spawn_node(&mut world, 0, SurfaceDomain::Lithic, None, 0, [0.1, 0.7, 0.2], grid_with_spots(&[(goods_t1, 100.0, 260.0)]), [0.0; 5]);
+    spawn_stack(&mut world, 1, 0, ClassAArchetype::Manufacturer, 810, ORG_CORP, 1, 1.0, SmallVec::new());
+
+    let summary = step_daily_macro(&mut world).expect("day 0");
+    let ledger = org_ledger(&mut world, ORG_CORP);
+
+    // credit_limit damps 5% toward computed 600.0 rather than collapsing in one day.
+    let expected_limit = initial_limit + 0.05 * (600.0 - initial_limit);
+    assert_close(ledger.credit_limit, expected_limit, 1.0e-6, "damped credit_limit");
+
+    // Interest charge cannot exceed debt * (r_base + 0.35) / 365.0.
+    let max_daily_interest = initial_debt * (summary.global_base_rate + 0.35) / 365.0;
+    let net_cash_drop = (initial_cash + 260.0) - ledger.cash_balance;
+    assert!(
+        net_cash_drop <= max_daily_interest + 1.0e-6,
+        "distress interest {net_cash_drop} exceeded clamped bound {max_daily_interest}"
+    );
+    assert!(net_cash_drop > 0.0, "distress interest should remain positive");
+}

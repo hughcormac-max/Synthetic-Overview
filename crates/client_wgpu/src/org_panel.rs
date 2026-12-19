@@ -17,7 +17,7 @@ use crate::society_fmt::{
 };
 
 /// Docked width of the right-side `ORG` inspector panel in logical pixels.
-pub const ORG_PANEL_WIDTH: f32 = 316.0;
+pub const ORG_PANEL_WIDTH: f32 = 340.0;
 
 /// Read-only selection and visibility state for the monotone `ORG` inspector panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

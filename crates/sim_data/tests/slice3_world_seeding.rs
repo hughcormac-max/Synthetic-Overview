@@ -324,4 +324,26 @@ fn earth_32k_slice3_solver_stepping_1d() {
     assert_post_step_invariants(&mut world, "earth32k-1d");
     println!("earth32k 1d: cpi={cpi_1d:.4} r_base={r_1d:.4} unemp={u_1d:.4}");
     assert!((0.25..=4.0).contains(&cpi_1d), "earth32k 1d cpi out of bounds: {cpi_1d}");
+
+    let (usa_ledger, seat_agent_id) = {
+        let usa = world
+            .query::<&Organisation>()
+            .iter(&world)
+            .find(|o| o.iso_code == Some(*b"USA"))
+            .expect("USA org");
+        (usa.ledger, usa.governance.seats[0].occupant.expect("USA exec occupant"))
+    };
+    assert!(usa_ledger.cash_balance > 0.0, "USA cash must stay positive: {}", usa_ledger.cash_balance);
+    assert!(usa_ledger.credit_limit >= usa_ledger.debt_balance, "USA credit_limit >= debt");
+    assert!(usa_ledger.cash_balance < 1.0e11, "USA cash must be on CREDIT_PER_USD scale");
+    let seat_agent = world
+        .query::<&Agent>()
+        .iter(&world)
+        .find(|a| a.id == seat_agent_id)
+        .expect("USA exec agent");
+    assert_eq!(seat_agent.name, "USA Head of State");
+    println!(
+        "USA day1: cash={:.2} debt={:.2} cred={:.2} exec={}",
+        usa_ledger.cash_balance, usa_ledger.debt_balance, usa_ledger.credit_limit, seat_agent.name
+    );
 }

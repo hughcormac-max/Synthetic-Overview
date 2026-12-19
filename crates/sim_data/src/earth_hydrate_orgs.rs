@@ -15,7 +15,7 @@ use crate::earth_seed::DataError;
 use crate::society_seed::{
     build_agent, build_country_governance, build_non_state_governance, compute_corp_ledger,
     compute_country_ledger, country_priorities, country_seat_count, effective_regime,
-    find_country_by_iso, non_state_priorities,
+    find_country_by_iso, non_state_priorities, seat_role_title, short_org_brand,
 };
 use crate::solar_system::EARTH_ID;
 use crate::world_seed::{CountrySeedTable, RegimeArchetype};
@@ -168,7 +168,8 @@ pub(crate) fn spawn_earth_orgs(
                 tradehub_execs.push(aid);
             }
             let seed = (u64::from(org_id.0) << 16) ^ (s_idx as u64) ^ 0x000A_11CE;
-            let name = format!("{} Official {}", profile.name, aid.0);
+            let iso = String::from_utf8_lossy(&profile.iso_a3);
+            let name = format!("{iso} {}", seat_role_title(OrganisationKind::NationState, seat.domain));
             world.spawn(build_agent(aid, name, home_node, OrganisationKind::NationState, regime, *seat, seed));
         }
         governance.validate()?;
@@ -256,7 +257,7 @@ fn spawn_non_state(
         }
         seat.occupant = Some(aid);
         let seed = (u64::from(org_id.0) << 16) ^ (s_idx as u64) ^ 0x00C0_FFEE;
-        let name = format!("{} Director {}", spec.name, aid.0);
+        let name = format!("{} {}", short_org_brand(spec.name), seat_role_title(spec.kind, seat.domain));
         world.spawn(build_agent(aid, name, home_node, spec.kind, RegimeArchetype::TradeHub, *seat, seed));
     }
     governance.validate()?;

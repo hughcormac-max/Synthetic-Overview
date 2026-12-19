@@ -221,13 +221,25 @@ pub fn format_priority_bar_lines(priorities: PriorityWeights, bar_width: usize) 
         .collect()
 }
 
+/// Truncates text cleanly on a char boundary with a plain ASCII `..` ellipsis.
+fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    if max_chars <= 2 {
+        return text.chars().take(max_chars).collect();
+    }
+    let prefix: String = text.chars().take(max_chars - 2).collect();
+    format!("{}..", prefix.trim_end())
+}
+
 /// Formats an organisation header line with ISO code or numeric ID and kind tag.
 pub fn format_org_header(org: &OrgInspectorSnapshot) -> String {
     let prefix = match &org.iso_code {
         Some(iso) => iso.clone(),
         None => format!("ORG#{}", org.id.0),
     };
-    let name: String = org.name.chars().take(18).collect();
+    let name = truncate_ellipsis(&org.name, 24);
     format!("{prefix} // {name} [{}]", org_kind_tag(org.kind))
 }
 
@@ -291,7 +303,7 @@ pub fn format_macro_summary_line(summary: Option<MacroSummarySnapshot>) -> Strin
 
 /// Formats the occupant sub-line for a governance seat.
 pub fn format_seat_occupant_line(seat: &SeatInspectorSnapshot) -> String {
-    let short_name: String = seat.agent_name.chars().take(26).collect();
+    let short_name = truncate_ellipsis(&seat.agent_name, 26);
     match seat.agent_id {
         Some(aid) => format!("  {short_name} (#{})", aid.0),
         None => format!("  {short_name}"),

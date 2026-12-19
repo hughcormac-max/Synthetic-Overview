@@ -163,6 +163,36 @@ fn slice3_gate_detects_pop_cpi_unemp_rollup_and_org_breaches() {
 }
 
 #[test]
+fn slice3_gate_rejects_runaway_negative_org_cash_insolvency() {
+    let catalog = BalanceCatalog::load_embedded(TrialStage::Trial1a).expect("catalog");
+    let fixture = build_micro_earth_fixture(TrialStage::Trial1a).expect("fixture");
+    let mut world = hydrate_micro_earth_world(&fixture, &catalog).expect("world");
+    step_daily_governance(&mut world).expect("governance policy step");
+
+    if let Some(mut org) = world.query::<&mut Organisation>().iter_mut(&mut world).next() {
+        org.ledger.cash_balance = -6.0e15;
+    }
+
+    let bounds = SoakAcceptanceBounds::default();
+    let s2 = passing_slice2();
+    let s3 = passing_slice3();
+    let ctx = CheckContext {
+        catalog: &catalog,
+        slice_gate: SliceGate::Slice3Equilibrium5yr,
+        bounds: &bounds,
+        replay_hash: None,
+        final_hash: 1,
+        is_micro_earth: true,
+        has_hydrated_nodes: true,
+        utility: Some(passing_utility()),
+        slice2: Some(&s2),
+        slice3: Some(&s3),
+    };
+    let checks = evaluate_world_checks(&mut world, &ctx);
+    assert!(!check_by_name(&checks, "slice3_monetary_ledgers_finite").passed);
+}
+
+#[test]
 fn neumaier_sum_eliminates_multi_year_fuel_accumulation_drift() {
     let hours = 1825 * 24; // 43,800 hourly ticks (5 years)
     let burn_per_hour = 0.137_913_579_135_79_f64;

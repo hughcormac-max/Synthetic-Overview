@@ -196,11 +196,16 @@ fn check_emergent_org_divergence(
 }
 
 fn check_monetary_ledgers_finite(world: &mut World) -> InvariantCheckResult {
-    let bad_orgs = world
-        .query::<&Organisation>()
-        .iter(world)
-        .filter(|o| !ledger_ok(o.ledger))
-        .count();
+    let mut bad_orgs = 0usize;
+    let mut worst: Option<(String, ActorLedger)> = None;
+    for o in world.query::<&Organisation>().iter(world) {
+        if !org_ledger_ok(o.ledger) {
+            bad_orgs += 1;
+            if worst.as_ref().is_none_or(|(_, l)| o.ledger.cash_balance < l.cash_balance) {
+                worst = Some((o.name.clone(), o.ledger));
+            }
+        }
+    }
     let bad_agents = world
         .query::<&Agent>()
         .iter(world)
@@ -211,12 +216,25 @@ fn check_monetary_ledgers_finite(world: &mut World) -> InvariantCheckResult {
         .iter(world)
         .filter(|e| e.household_cash.by_wealth_bucket.iter().any(|c| !c.is_finite() || *c < 0.0))
         .count();
+    let worst_note = worst.map_or_else(String::new, |(name, l)| {
+        format!(
+            ", worst={name}(cash={:.2e}, debt={:.2e}, cred={:.2e})",
+            l.cash_balance, l.debt_balance, l.credit_limit
+        )
+    });
     InvariantCheckResult {
         name: "slice3_monetary_ledgers_finite".to_string(),
         passed: bad_orgs + bad_agents + bad_households == 0,
-        observed: format!("bad_orgs={bad_orgs}, bad_agents={bad_agents}, bad_households={bad_households}"),
-        bound: "0 non-finite or negative debt/household cash".to_string(),
+        observed: format!(
+            "bad_orgs={bad_orgs}, bad_agents={bad_agents}, bad_households={bad_households}{worst_note}"
+        ),
+        bound: "finite, non-neg debt/hh cash, org cash >= -10x credit_limit".to_string(),
     }
+}
+
+fn org_ledger_ok(l: ActorLedger) -> bool {
+    let solvency_floor = -(l.credit_limit.max(1.0e6) * 10.0);
+    ledger_ok(l) && l.cash_balance >= solvency_floor
 }
 
 fn ledger_ok(l: ActorLedger) -> bool {
