@@ -6,6 +6,7 @@ members = [
     "crates/client_wgpu",
     "tools/earth_baker",
     "tools/sim_soak",
+    "tools/client_probe",
 ]
 default-members = [
     "crates/sim_core",
@@ -13,6 +14,7 @@ default-members = [
     "crates/client_wgpu",
     "tools/earth_baker",
     "tools/sim_soak",
+    "tools/client_probe",
 ]
 
 [workspace.package]
@@ -41,6 +43,7 @@ must_use_candidate = "allow"
 # Internal workspace crates
 sim_core = { path = "crates/sim_core" }
 sim_data = { path = "crates/sim_data" }
+client_wgpu = { path = "crates/client_wgpu" }
 
 # Simulation core
 bevy_ecs = "0.20.1"

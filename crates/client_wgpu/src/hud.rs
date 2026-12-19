@@ -168,7 +168,7 @@ impl HudState {
     ) {
         let frame = Frame::new().fill(PANEL_BG).stroke(Stroke::new(1.0, HAIRLINE)).inner_margin(Margin::symmetric(8, 4));
         Panel::top("telemetry_top_bar").resizable(false).frame(frame).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let toggle_lbl = if self.body_list_open { "[-] BODIES" } else { "[+] BODIES" };
                 if mono_button(ui, toggle_lbl, self.body_list_open) {
                     self.body_list_open = !self.body_list_open;
@@ -258,27 +258,49 @@ impl HudState {
             .index_of(self.focused_body)
             .map_or("UNKNOWN", |idx| scene.bodies[idx].node.name);
 
+        let avail = ui.available_rect_before_wrap();
+        let max_width = (avail.width() - 24.0).clamp(220.0, 320.0);
+        let min_width = 260.0_f32.min(max_width);
+        let max_scroll_h = (avail.height() - 92.0).max(80.0);
+        let line_count = selected_info.as_ref().map_or(0, |s| s.lines.len() + 2)
+            + hovered_info.as_ref().map_or(0, |h| h.lines.len() + 3)
+            + usize::from(selected_info.is_none() && hovered_info.is_none()) * 2;
+        let use_scroll = (line_count as f32) * 16.5 > max_scroll_h;
+
         let frame = Frame::new().fill(PANEL_BG).stroke(Stroke::new(1.0, HAIRLINE)).inner_margin(Margin::symmetric(10, 8));
         let right_offset = if self.org_panel.open { -(ORG_PANEL_WIDTH + 20.0) } else { -12.0 };
         Area::new(Id::unique("telemetry_inspector"))
             .anchor(Align2::RIGHT_BOTTOM, [right_offset, -12.0])
+            .constrain(true)
             .show(ui.ctx(), |ui| {
                 frame.show(ui, |ui| {
-                    ui.set_min_width(260.0);
-                    ui.set_max_width(320.0);
+                    ui.set_min_width(min_width);
+                    ui.set_max_width(max_width);
 
-                    if let Some(sel) = &selected_info {
-                        draw_telemetry_block(ui, "SELECTED", sel);
-                    }
-                    if let Some(hov) = &hovered_info {
-                        if selected_info.is_some() {
-                            ui.separator();
+                    let draw_body = |ui: &mut Ui| {
+                        if let Some(sel) = &selected_info {
+                            draw_telemetry_block(ui, "SELECTED", sel);
                         }
-                        draw_telemetry_block(ui, "HOVERED", hov);
-                    }
-                    if selected_info.is_none() && hovered_info.is_none() {
-                        ui.label(mono_text("TELEMETRY INSPECTOR", DIM_SLATE));
-                        ui.label(mono_text("HOVER OR CLICK TARGET", BONE_WHITE));
+                        if let Some(hov) = &hovered_info {
+                            if selected_info.is_some() {
+                                ui.separator();
+                            }
+                            draw_telemetry_block(ui, "HOVERED", hov);
+                        }
+                        if selected_info.is_none() && hovered_info.is_none() {
+                            ui.label(mono_text("TELEMETRY INSPECTOR", DIM_SLATE));
+                            ui.label(mono_text("HOVER OR CLICK TARGET", BONE_WHITE));
+                        }
+                    };
+
+                    if use_scroll {
+                        ScrollArea::vertical()
+                            .id_salt("telemetry_inspector_scroll")
+                            .max_height(max_scroll_h)
+                            .auto_shrink([false, true])
+                            .show(ui, draw_body);
+                    } else {
+                        draw_body(ui);
                     }
 
                     ui.separator();

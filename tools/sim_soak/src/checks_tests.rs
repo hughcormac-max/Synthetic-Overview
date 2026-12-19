@@ -191,6 +191,9 @@ fn run_soak_micro_earth_slice1_passes_with_determinism_trial1a_and_trial1b() {
             utility_hours_per_day: 24,
             determinism_check: true,
             record_daily_hashes: false,
+            profile: false,
+            trace: crate::diagnostics::TraceConfig::default(),
+            bisect_on_fail: false,
         };
         let report = crate::runner::run_soak(&cfg).expect("micro-earth slice1 soak");
         assert!(
@@ -222,6 +225,9 @@ fn run_soak_micro_earth_slice0_contract_remains_passing() {
         utility_hours_per_day: 24,
         determinism_check: true,
         record_daily_hashes: true,
+        profile: false,
+        trace: crate::diagnostics::TraceConfig::default(),
+        bisect_on_fail: false,
     };
     let report = crate::runner::run_soak(&cfg).expect("micro-earth slice0 soak");
     assert!(report.all_passed(), "slice0 checks failed: {:#?}", report.checks);

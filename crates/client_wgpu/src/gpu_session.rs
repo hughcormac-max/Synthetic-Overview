@@ -1,11 +1,14 @@
 use std::fmt;
 use std::sync::Arc;
 
-use egui_wgpu::{Renderer as EguiRenderer, RendererOptions, ScreenDescriptor};
+use egui_wgpu::{Renderer as EguiRenderer, RendererOptions};
 use egui_winit::State as EguiWinitState;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
+use crate::gpu_common::{
+    create_adapter_device_queue, encode_scene_and_egui_passes, init_egui_context,
+};
 use crate::hud::{HudActions, HudState};
 use crate::radar_hud::RadarHudView;
 use crate::renderer::{FrameDrawLists, SceneRenderer};
@@ -46,19 +49,8 @@ impl GpuSession {
             .create_surface(Arc::clone(&window))
             .map_err(|e| format!("create_surface failed: {e}"))?;
 
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            ..Default::default()
-        }))
-        .map_err(|e| format!("request_adapter failed: {e}"))?;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("synthetic_overview_device"),
-            ..Default::default()
-        }))
-        .map_err(|e| format!("request_device failed: {e}"))?;
+        let (adapter, device, queue) =
+            create_adapter_device_queue(&instance, Some(&surface), false)?;
 
         let caps = surface.get_capabilities(&adapter);
         let format = select_surface_format(&caps.formats)?;
@@ -82,9 +74,7 @@ impl GpuSession {
         surface.configure(&device, &surface_config);
 
         let scene_renderer = SceneRenderer::new(&device, format, width, height);
-
-        let egui_ctx = egui::Context::default();
-        HudState::configure_style(&egui_ctx);
+        let egui_ctx = init_egui_context();
         let egui_state = EguiWinitState::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -158,82 +148,31 @@ impl GpuSession {
             actions = hud.draw_with_radar(ui, clock, camera_dist_km, scene, radar);
         });
         self.egui_state
-            .handle_platform_output(&self.window, full_output.platform_output);
+            .handle_platform_output(&self.window, std::mem::take(&mut full_output.platform_output));
 
         let target_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("synthetic_overview_frame_encoder"),
-            });
-
-        self.scene_renderer.render_scene(
+        let (cmds, to_free) = encode_scene_and_egui_passes(
             &self.device,
             &self.queue,
-            &mut encoder,
+            &mut self.scene_renderer,
+            &mut self.egui_renderer,
+            &self.egui_ctx,
             &target_view,
             draw_lists,
+            &mut full_output,
+            self.surface_config.width,
+            self.surface_config.height,
         );
 
-        let paint_jobs = self
-            .egui_ctx
-            .tessellate(full_output.shapes, full_output.pixels_per_point);
-        for (id, deltas) in std::mem::take(&mut full_output.textures_delta.set) {
-            for delta in &deltas {
-                self.egui_renderer
-                    .update_texture(&self.device, &self.queue, id, delta);
-            }
-        }
-
-        let screen_desc = ScreenDescriptor {
-            size_in_pixels: [self.surface_config.width, self.surface_config.height],
-            pixels_per_point: full_output.pixels_per_point,
-        };
-        let extra_cmds = self.egui_renderer.update_buffers(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &paint_jobs,
-            &screen_desc,
-        );
-
-        {
-            let mut egui_pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("egui_hud_overlay_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &target_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                })
-                .forget_lifetime();
-            self.egui_renderer
-                .render(&mut egui_pass, &paint_jobs, &screen_desc);
-        }
-
-        self.queue.submit(
-            extra_cmds
-                .into_iter()
-                .chain(std::iter::once(encoder.finish())),
-        );
+        self.queue.submit(cmds);
         self.queue.present(surface_texture);
 
-        for id in std::mem::take(&mut full_output.textures_delta.free) {
+        for id in to_free {
             self.egui_renderer.free_texture(&id);
         }
-        full_output.textures_delta.clear();
         if needs_reconfigure {
             self.surface.configure(&self.device, &self.surface_config);
         }

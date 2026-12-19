@@ -5,9 +5,9 @@ use sim_core::{
     HOURLY_TICK_SEC, LogisticsSolverConfig, MacroSolverConfig, MacroStepSummary, NationOrgRollups,
     NodeEconomy, NodeSociety, NodeSpatial, NodeUtilitySnapshot, Organisation, SimClock, SimError,
     SocietySolverConfig, SurfaceLogisticsGraph, TrialStage, UtilitySolverConfig,
-    UtilityStepTelemetry, build_simulation_world, step_daily_economy, step_daily_governance,
-    step_daily_logistics, step_daily_macro, step_daily_society, step_ephemeris,
-    step_hourly_utilities,
+    UtilityStepTelemetry, build_simulation_world, compute_world_state_hash, step_daily_economy,
+    step_daily_governance, step_daily_logistics, step_daily_macro, step_daily_society,
+    step_ephemeris, step_hourly_utilities,
 };
 use sim_data::{BalanceCatalog, EARTH_ID, Earth32kSeedBundle, hydrate_earth_32k_world};
 
@@ -61,6 +61,9 @@ enum WorldOp<'a> {
         orgs: &'a mut Vec<OrgInspectorSnapshot>,
         macro_summary: &'a mut Option<MacroSummarySnapshot>,
         populated: &'a mut bool,
+    },
+    ComputeStateHash {
+        out: &'a mut u64,
     },
     #[cfg(test)]
     EnableDefaultDailySolvers,
@@ -223,6 +226,9 @@ impl SimWorldHandle {
                     macro_summary,
                 );
             }
+            WorldOp::ComputeStateHash { out } => {
+                *out = compute_world_state_hash(&mut world);
+            }
             #[cfg(test)]
             WorldOp::EnableDefaultDailySolvers => {
                 world.init_resource::<EconomySolverConfig>();
@@ -357,6 +363,13 @@ impl SimWorldHandle {
             populated: &mut populated,
         });
         populated
+    }
+
+    /// Computes the canonical deterministic FNV-1a hash of the live `sim_core` ECS world.
+    pub fn compute_state_hash(&mut self) -> u64 {
+        let mut out = 0_u64;
+        (self.driver)(WorldOp::ComputeStateHash { out: &mut out });
+        out
     }
 
     fn refresh_clock(&mut self) {

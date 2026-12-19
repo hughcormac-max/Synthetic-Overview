@@ -50,6 +50,7 @@ pub const ICON_FLAG_FOCUSED: u32 = 1;
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub viewport_px: [f32; 2],
+    #[allow(clippy::pub_underscore_fields)]
     pub _pad: [f32; 2],
 }
 
@@ -77,6 +78,7 @@ pub struct IconInstance {
     pub color_rgba: [f32; 4],
     pub kind: u32,
     pub flags: u32,
+    #[allow(clippy::pub_underscore_fields)]
     pub _pad: [u32; 2],
 }
 

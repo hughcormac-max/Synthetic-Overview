@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use glam::{DQuat, DVec3, Vec2};
-use sim_core::{AstroNode, AstroNodeId, BodyKind, SimClock, SimError, body_orientation};
+use sim_core::{
+    AstroNode, AstroNodeId, BodyKind, HOURLY_TICK_SEC, SimClock, SimError, body_orientation,
+};
 use sim_data::{Earth32kSeedBundle, EarthSeed, SUN_ID, first_pass_solar_system};
 
 use crate::camera::{DEFAULT_MIN_SPACING_PX, RteCamera, compute_surface_lod_count};
@@ -51,6 +53,12 @@ pub struct SceneState {
     daily_sync_epoch: u64,
 }
 
+impl Default for SceneState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SceneState {
     /// Builds the Solar System ECS world, hydrating Earth 32k if `.soseed` + `.soworld` +
     /// `earth_countries.ron` are all present, or falling back gracefully to `EarthSeed`-only.
@@ -97,6 +105,32 @@ impl SceneState {
         self.sync_snapshots_from_world();
         self.sync_utility_telemetry_if_needed();
         self.sync_daily_telemetry_if_needed();
+    }
+
+    /// Advances exact simulated hours deterministically (bypassing the per-frame 24-hour cap),
+    /// preserving the caller's pause flag and time scale afterward.
+    pub fn step_fixed_hours(&mut self, hours: u32) -> Result<(), SimError> {
+        let saved = self.clock();
+        if saved.paused {
+            self.toggle_pause();
+        }
+        self.set_time_scale(1.0)?;
+        for _ in 0..hours {
+            self.world.step(HOURLY_TICK_SEC)?;
+        }
+        self.set_time_scale(saved.time_scale)?;
+        if saved.paused {
+            self.toggle_pause();
+        }
+        self.sync_snapshots_from_world();
+        self.sync_utility_telemetry_if_needed();
+        self.sync_daily_telemetry_if_needed();
+        Ok(())
+    }
+
+    /// Computes the canonical deterministic FNV-1a hash of the live `sim_core` ECS world.
+    pub fn compute_state_hash(&mut self) -> u64 {
+        self.world.compute_state_hash()
     }
 
     pub fn clock(&self) -> SimClock {

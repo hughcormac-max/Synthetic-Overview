@@ -128,6 +128,9 @@ fn invalid_utility_hours_per_day_is_rejected() {
             utility_hours_per_day: bad_hours,
             determinism_check: false,
             record_daily_hashes: false,
+            profile: false,
+            trace: crate::diagnostics::TraceConfig::default(),
+            bisect_on_fail: false,
         };
         let err = run_soak(&cfg).expect_err("invalid utility_hours_per_day must fail");
         assert!(err.contains("utility_hours_per_day"));
@@ -145,6 +148,9 @@ fn micro_earth_slice2_subsampled_utility_hours_conserves_mass_and_replays() {
         utility_hours_per_day: 4,
         determinism_check: true,
         record_daily_hashes: false,
+        profile: false,
+        trace: crate::diagnostics::TraceConfig::default(),
+        bisect_on_fail: false,
     };
     let report = run_soak(&cfg).expect("micro-earth slice2 soak");
     assert_eq!(report.replay_state_hash, Some(report.final_state_hash));

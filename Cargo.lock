@@ -726,6 +726,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "client_probe"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "client_wgpu",
+ "egui",
+ "glam 0.34.3",
+ "image",
+ "ron",
+ "serde",
+ "serde_json",
+ "sim_core",
+ "sim_data",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "client_wgpu"
 version = "0.1.0"
 dependencies = [

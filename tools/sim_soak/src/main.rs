@@ -2,31 +2,15 @@
 
 //! Headless deterministic soak harness for Synthetic Overview Earth Trial 1.
 
-mod checks;
-mod fixtures;
-mod report;
-mod runner;
-mod slice2_checks;
-mod slice2_telemetry;
-mod slice3_checks;
-mod slice3_telemetry;
-mod step_loops;
-mod utility_checks;
-
-#[cfg(test)]
-mod checks_tests;
-#[cfg(test)]
-mod slice2_checks_tests;
-#[cfg(test)]
-mod slice3_checks_tests;
-
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 use sim_core::{SliceGate, TrialStage};
-
-use crate::report::{format_console_summary, write_csv, write_json};
-use crate::runner::{FixtureKind, SoakConfig, run_soak};
+use sim_soak::diagnostics::{
+    TraceConfig, format_bisect_failure, format_profile_table, write_pretty_json, write_trace_csv,
+};
+use sim_soak::report::{format_console_summary, write_csv, write_json};
+use sim_soak::runner::{FixtureKind, SoakConfig, run_soak_with_diagnostics};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliFixture {
@@ -70,6 +54,24 @@ struct Args {
 
     #[arg(long)]
     csv_out: Option<PathBuf>,
+
+    #[arg(long, default_value_t = false)]
+    profile_stages: bool,
+
+    #[arg(long)]
+    profile_out: Option<PathBuf>,
+
+    #[arg(long = "trace-node")]
+    trace_nodes: Vec<u32>,
+
+    #[arg(long = "trace-org")]
+    trace_orgs: Vec<u32>,
+
+    #[arg(long)]
+    trace_out: Option<PathBuf>,
+
+    #[arg(long, default_value_t = false)]
+    bisect_on_fail: bool,
 }
 
 fn main() {
@@ -93,6 +95,7 @@ fn main() {
         std::process::exit(2);
     }
 
+    let profile_enabled = args.profile_stages || args.profile_out.is_some();
     let config = SoakConfig {
         fixture: match args.fixture {
             CliFixture::MicroEarth => FixtureKind::MicroEarth,
@@ -108,24 +111,57 @@ fn main() {
         utility_hours_per_day: args.utility_hours_per_day,
         determinism_check: args.determinism_check,
         record_daily_hashes: args.json_out.is_some() || args.csv_out.is_some(),
+        profile: profile_enabled,
+        trace: TraceConfig {
+            node_indices: args.trace_nodes,
+            org_ids: args.trace_orgs,
+            out_path: args.trace_out.clone(),
+        },
+        bisect_on_fail: args.bisect_on_fail,
     };
 
-    match run_soak(&config) {
-        Ok(report) => {
-            print!("{}", format_console_summary(&report));
+    match run_soak_with_diagnostics(&config) {
+        Ok(outcome) => {
+            print!("{}", format_console_summary(&outcome.report));
+            if let Some(ref prof) = outcome.profile {
+                print!("{}", format_profile_table(prof));
+                if let Some(ref p) = args.profile_out
+                    && let Err(e) = write_pretty_json(p, prof)
+                {
+                    eprintln!("sim_soak error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            if let Some(ref trace) = outcome.trace
+                && let Some(ref p) = args.trace_out
+            {
+                let is_csv = p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
+                let res = if is_csv {
+                    write_trace_csv(p, trace)
+                } else {
+                    write_pretty_json(p, trace)
+                };
+                if let Err(e) = res {
+                    eprintln!("sim_soak error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            if let Some(ref fail) = outcome.bisect_failure {
+                print!("{}", format_bisect_failure(fail));
+            }
             if let Some(ref p) = args.json_out
-                && let Err(e) = write_json(p, &report)
+                && let Err(e) = write_json(p, &outcome.report)
             {
                 eprintln!("sim_soak error: {e}");
                 std::process::exit(1);
             }
             if let Some(ref p) = args.csv_out
-                && let Err(e) = write_csv(p, &report)
+                && let Err(e) = write_csv(p, &outcome.report)
             {
                 eprintln!("sim_soak error: {e}");
                 std::process::exit(1);
             }
-            if !report.all_passed() {
+            if outcome.bisect_failure.is_some() || !outcome.report.all_passed() {
                 std::process::exit(1);
             }
         }

@@ -17,6 +17,7 @@ pub const EARTH_WORLD_SEED_PATH: &str = "assets/seeds/earth_32000_trial1.soworld
 pub const EARTH_COUNTRIES_PATH: &str = "assets/seeds/earth_countries.ron";
 
 /// Pre-loaded immutable fixture input shared across primary and determinism-replay passes.
+#[derive(Debug)]
 pub enum LoadedFixture {
     MicroEarth(MicroEarthFixture),
     Earth32kContract(EarthSeed),

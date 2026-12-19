@@ -1,38 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Native Windows 64-bit Rust `wgpu` point-cloud & symbolic telemetry client.
+//! Native Windows 64-bit Rust `wgpu` point-cloud & symbolic telemetry client binary.
 
-mod app;
-mod camera;
-mod corridors;
-mod gpu_session;
-mod hud;
-mod input;
-mod lenses;
-mod logistics_cache;
-mod logistics_fmt;
-mod org_panel;
-mod picking;
-mod radar;
-mod radar_hud;
-#[cfg(test)]
-mod radar_integration_tests;
-mod radar_picking;
-mod radar_render;
-mod renderer;
-mod scene;
-mod scene_inspect;
-mod scene_load;
-mod scene_render;
-mod society_cache;
-mod society_fmt;
-#[cfg(test)]
-mod society_tests;
-mod spatial_grid;
-mod time_fmt;
-mod world_driver;
-
-use app::ClientApp;
+use client_wgpu::app::ClientApp;
 use winit::event_loop::{ControlFlow, EventLoop};
 
 fn main() {
