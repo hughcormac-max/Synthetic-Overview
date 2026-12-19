@@ -2,10 +2,15 @@
 
 use std::f64::consts::PI;
 
-use glam::{DQuat, DVec3};
+use glam::{DQuat, DVec3, Vec3};
 use sim_core::{ChokepointStatus, TransportMode};
 
 use crate::logistics_cache::{CachedCorridor, LogisticsOverlayCache};
+use crate::radar::{
+    RADAR_CORRIDOR_FADE_END_DEG, RADAR_FULLY_UNWRAPPED_EPS, radar_corridor_antipodal_alpha,
+    radar_icon_antipodal_alpha,
+};
+use crate::radar_render::RadarRenderContext;
 use crate::renderer::{
     ICON_FLAG_FOCUSED, ICON_KIND_CHOKEPOINT, ICON_KIND_STALLED_CARGO, IconInstance, PointInstance,
 };
@@ -119,7 +124,7 @@ impl Default for OverlayVisibility {
 }
 
 /// Appends enabled Earth Layer 2 corridor dot-chains and chokepoint/stalled-cargo SDF icons.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn append_earth_logistics_overlays(
     points: &mut Vec<PointInstance>,
     icons: &mut Vec<IconInstance>,
@@ -131,17 +136,40 @@ pub fn append_earth_logistics_overlays(
     eye_km: DVec3,
     visibility: OverlayVisibility,
 ) {
+    append_earth_logistics_overlays_radar(
+        points, icons, overlay, unit_positions, center_km, radius_km, orient, eye_km, visibility,
+        None,
+    );
+}
+
+/// Appends enabled Earth Layer 2 overlays, optionally morphing onto the AEQD radar plane.
+#[allow(clippy::too_many_arguments)]
+pub fn append_earth_logistics_overlays_radar(
+    points: &mut Vec<PointInstance>,
+    icons: &mut Vec<IconInstance>,
+    overlay: &LogisticsOverlayCache,
+    unit_positions: &[DVec3],
+    center_km: DVec3,
+    radius_km: f64,
+    orient: DQuat,
+    eye_km: DVec3,
+    visibility: OverlayVisibility,
+    radar_ctx: Option<&RadarRenderContext<'_>>,
+) {
     if visibility.show_corridors {
-        append_earth_corridor_dots(points, overlay, unit_positions, center_km, radius_km, orient, eye_km);
+        append_earth_corridor_dots_radar(
+            points, overlay, unit_positions, center_km, radius_km, orient, eye_km, radar_ctx,
+        );
     }
     if visibility.show_chokepoints {
-        append_earth_chokepoint_and_stalled_icons(
-            icons, overlay, unit_positions, center_km, radius_km, orient, eye_km,
+        append_earth_chokepoint_and_stalled_icons_radar(
+            icons, overlay, unit_positions, center_km, radius_km, orient, eye_km, radar_ctx,
         );
     }
 }
 
 /// Appends horizon-culled corridor dot-chains for all cached Layer 2 Earth corridors.
+#[allow(dead_code)]
 pub fn append_earth_corridor_dots(
     out: &mut Vec<PointInstance>,
     overlay: &LogisticsOverlayCache,
@@ -151,6 +179,24 @@ pub fn append_earth_corridor_dots(
     orient: DQuat,
     eye_km: DVec3,
 ) {
+    append_earth_corridor_dots_radar(
+        out, overlay, unit_positions, center_km, radius_km, orient, eye_km, None,
+    );
+}
+
+/// Appends corridor dot-chains, optionally morphing onto the AEQD plane with antipodal fade.
+#[allow(clippy::too_many_arguments)]
+pub fn append_earth_corridor_dots_radar(
+    out: &mut Vec<PointInstance>,
+    overlay: &LogisticsOverlayCache,
+    unit_positions: &[DVec3],
+    center_km: DVec3,
+    radius_km: f64,
+    orient: DQuat,
+    eye_km: DVec3,
+    radar_ctx: Option<&RadarRenderContext<'_>>,
+) {
+    let active_radar = radar_ctx.filter(|ctx| ctx.morph > 0.0);
     for corridor in &overlay.corridors {
         let Some(style) = corridor_mode_style(corridor.mode) else {
             continue;
@@ -162,16 +208,19 @@ pub fn append_earth_corridor_dots(
         if corridor.mode == TransportMode::AirCargo {
             append_air_cargo_arc(
                 out, corridor, unit_positions, center_km, radius_km, orient, eye_km, style, color,
+                active_radar,
             );
         } else {
             append_surface_corridor_chain(
                 out, corridor, unit_positions, center_km, radius_km, orient, eye_km, style, color,
+                active_radar,
             );
         }
     }
 }
 
 /// Appends front-hemisphere-culled SDF icons for Earth chokepoints and sparse stalled cargo.
+#[allow(dead_code)]
 pub fn append_earth_chokepoint_and_stalled_icons(
     icons: &mut Vec<IconInstance>,
     overlay: &LogisticsOverlayCache,
@@ -181,17 +230,37 @@ pub fn append_earth_chokepoint_and_stalled_icons(
     orient: DQuat,
     eye_km: DVec3,
 ) {
+    append_earth_chokepoint_and_stalled_icons_radar(
+        icons, overlay, unit_positions, center_km, radius_km, orient, eye_km, None,
+    );
+}
+
+/// Appends chokepoint and stalled-cargo SDF icons, optionally morphed onto the AEQD plane.
+#[allow(clippy::too_many_arguments)]
+pub fn append_earth_chokepoint_and_stalled_icons_radar(
+    icons: &mut Vec<IconInstance>,
+    overlay: &LogisticsOverlayCache,
+    unit_positions: &[DVec3],
+    center_km: DVec3,
+    radius_km: f64,
+    orient: DQuat,
+    eye_km: DVec3,
+    radar_ctx: Option<&RadarRenderContext<'_>>,
+) {
+    let active_radar = radar_ctx.filter(|ctx| ctx.morph > 0.0);
     for cp in &overlay.chokepoints {
-        let n_world = (orient * cp.unit_pos).normalize_or_zero();
-        let world_pos = center_km + n_world * (radius_km * CHOKEPOINT_ICON_LIFT);
-        if !is_front_hemisphere(world_pos, n_world, eye_km) {
+        let base_rgba = chokepoint_status_rgba(cp.status);
+        let Some((pos_rte, color_rgba)) = project_overlay_icon(
+            cp.unit_pos, center_km, radius_km, CHOKEPOINT_ICON_LIFT, orient, eye_km, base_rgba,
+            active_radar,
+        ) else {
             continue;
-        }
+        };
         let alert = matches!(cp.status, ChokepointStatus::Closed | ChokepointStatus::Blockaded);
         icons.push(IconInstance {
-            pos_rte: (world_pos - eye_km).as_vec3().to_array(),
+            pos_rte: pos_rte.to_array(),
             size_px: if alert { 15.0 } else { 13.0 },
-            color_rgba: chokepoint_status_rgba(cp.status),
+            color_rgba,
             kind: ICON_KIND_CHOKEPOINT,
             flags: if alert { ICON_FLAG_FOCUSED } else { 0 },
             _pad: [0, 0],
@@ -201,20 +270,50 @@ pub fn append_earth_chokepoint_and_stalled_icons(
         let Some(&unit_pos) = unit_positions.get(stalled.node_index as usize) else {
             continue;
         };
-        let n_world = (orient * unit_pos).normalize_or_zero();
-        let world_pos = center_km + n_world * (radius_km * STALLED_ICON_LIFT);
-        if !is_front_hemisphere(world_pos, n_world, eye_km) {
+        let Some((pos_rte, color_rgba)) = project_overlay_icon(
+            unit_pos, center_km, radius_km, STALLED_ICON_LIFT, orient, eye_km, STALLED_CARGO_RGBA,
+            active_radar,
+        ) else {
             continue;
-        }
+        };
         icons.push(IconInstance {
-            pos_rte: (world_pos - eye_km).as_vec3().to_array(),
+            pos_rte: pos_rte.to_array(),
             size_px: 12.0,
-            color_rgba: STALLED_CARGO_RGBA,
+            color_rgba,
             kind: ICON_KIND_STALLED_CARGO,
             flags: ICON_FLAG_FOCUSED,
             _pad: [0, 0],
         });
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_overlay_icon(
+    unit_pos: DVec3,
+    center_km: DVec3,
+    radius_km: f64,
+    lift_factor: f64,
+    orient: DQuat,
+    eye_km: DVec3,
+    base_rgba: [f32; 4],
+    radar_ctx: Option<&RadarRenderContext<'_>>,
+) -> Option<(Vec3, [f32; 4])> {
+    if let Some(ctx) = radar_ctx {
+        let (pos_rte, theta_rad) =
+            ctx.morph_surface_pos_rte(unit_pos, center_km, radius_km, lift_factor, orient);
+        let fade = 1.0 - (1.0 - radar_icon_antipodal_alpha(theta_rad)) * (ctx.morph as f32);
+        let alpha = base_rgba[3] * fade;
+        if alpha < 0.01 {
+            return None;
+        }
+        return Some((pos_rte, [base_rgba[0], base_rgba[1], base_rgba[2], alpha]));
+    }
+    let n_world = (orient * unit_pos).normalize_or_zero();
+    let world_pos = center_km + n_world * (radius_km * lift_factor);
+    if !is_front_hemisphere(world_pos, n_world, eye_km) {
+        return None;
+    }
+    Some(((world_pos - eye_km).as_vec3(), base_rgba))
 }
 
 fn corridor_active_color(base: [f32; 4], in_transit_kt: f64) -> [f32; 4] {
@@ -233,6 +332,7 @@ fn append_air_cargo_arc(
     eye_km: DVec3,
     style: CorridorVisualStyle,
     color_rgba: [f32; 4],
+    radar_ctx: Option<&RadarRenderContext<'_>>,
 ) {
     let Some(&u_start) = unit_positions.get(corridor.path_nodes[0] as usize) else {
         return;
@@ -247,7 +347,10 @@ fn append_air_cargo_arc(
         let t = s as f64 / steps as f64;
         let u = slerp_unit(u_start, u_end, t);
         let lift = SURFACE_CORRIDOR_LIFT + lift_span * (PI * t).sin();
-        emit_corridor_dot(out, u, center_km, radius_km * lift, orient, eye_km, style.size_px, color_rgba);
+        emit_corridor_dot(
+            out, u, center_km, radius_km, lift, orient, eye_km, style.size_px, color_rgba,
+            radar_ctx,
+        );
     }
 }
 
@@ -262,9 +365,9 @@ fn append_surface_corridor_chain(
     eye_km: DVec3,
     style: CorridorVisualStyle,
     color_rgba: [f32; 4],
+    radar_ctx: Option<&RadarRenderContext<'_>>,
 ) {
     let seg_count = corridor.path_nodes.len() - 1;
-    let lifted_r = radius_km * style.lift_factor;
     for (seg_idx, pair) in corridor.path_nodes.windows(2).enumerate() {
         let Some(&u_a) = unit_positions.get(pair[0] as usize) else {
             continue;
@@ -279,7 +382,10 @@ fn append_surface_corridor_chain(
         for s in 0..end_step {
             let t = s as f64 / steps as f64;
             let u = slerp_unit(u_a, u_b, t);
-            emit_corridor_dot(out, u, center_km, lifted_r, orient, eye_km, style.size_px, color_rgba);
+            emit_corridor_dot(
+                out, u, center_km, radius_km, style.lift_factor, orient, eye_km, style.size_px,
+                color_rgba, radar_ctx,
+            );
         }
     }
 }
@@ -289,14 +395,38 @@ fn emit_corridor_dot(
     out: &mut Vec<PointInstance>,
     unit_pos: DVec3,
     center_km: DVec3,
-    lifted_radius_km: f64,
+    radius_km: f64,
+    lift_factor: f64,
     orient: DQuat,
     eye_km: DVec3,
     size_px: f32,
     color_rgba: [f32; 4],
+    radar_ctx: Option<&RadarRenderContext<'_>>,
 ) {
+    if let Some(ctx) = radar_ctx {
+        let (pos_rte, theta_rad) =
+            ctx.morph_surface_pos_rte(unit_pos, center_km, radius_km, lift_factor, orient);
+        if ctx.morph >= RADAR_FULLY_UNWRAPPED_EPS
+            && theta_rad >= RADAR_CORRIDOR_FADE_END_DEG.to_radians()
+        {
+            return;
+        }
+        let fade = 1.0 - (1.0 - radar_corridor_antipodal_alpha(theta_rad)) * (ctx.morph as f32);
+        let faded_alpha = color_rgba[3] * fade;
+        if faded_alpha < 0.01 {
+            return;
+        }
+        out.push(PointInstance {
+            pos_rte: pos_rte.to_array(),
+            size_px,
+            normal_world: [0.0, 0.0, 0.0],
+            node_id: 0,
+            color_rgba: [color_rgba[0], color_rgba[1], color_rgba[2], faded_alpha],
+        });
+        return;
+    }
     let n_world = (orient * unit_pos).normalize_or_zero();
-    let pos_rte = (center_km + n_world * lifted_radius_km - eye_km).as_vec3();
+    let pos_rte = (center_km + n_world * (radius_km * lift_factor) - eye_km).as_vec3();
     out.push(PointInstance {
         pos_rte: pos_rte.to_array(),
         size_px,

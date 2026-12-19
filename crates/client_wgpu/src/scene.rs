@@ -7,6 +7,7 @@ use sim_data::{Earth32kSeedBundle, EarthSeed, SUN_ID, first_pass_solar_system};
 use crate::camera::{DEFAULT_MIN_SPACING_PX, RteCamera, compute_surface_lod_count};
 use crate::lenses::{BodySolarFrame, EarthTelemetryCache, compute_body_solar_frame};
 use crate::picking::PickBodyRef;
+use crate::radar::{RadarViewState, compute_radar_lod_count};
 use crate::scene_load::{
     build_body_tables, build_fallback_earth_telemetry, build_hydrated_earth_telemetry,
     load_earth_32k_bundle_if_present, load_earth_seed_if_present,
@@ -167,17 +168,56 @@ impl SceneState {
 
     /// Updates each body's `visible_lod_count` for the current camera and viewport.
     pub fn update_lod_counts(&mut self, camera: &RteCamera, viewport_px: Vec2) {
+        self.update_lod_counts_with_radar(camera, viewport_px, None);
+    }
+
+    /// Updates each body's `visible_lod_count`, blending the focused body toward full-sphere Radar LOD.
+    pub fn update_lod_counts_with_radar(
+        &mut self,
+        camera: &RteCamera,
+        viewport_px: Vec2,
+        radar: Option<&RadarViewState>,
+    ) {
         let eye_km = camera.eye_pos_km();
+        let engaged_radar = radar.filter(|r| r.is_engaged());
         for (body, snap) in self.bodies.iter().zip(self.snapshots.iter_mut()) {
-            let dist_km = (snap.heliocentric_km - eye_km).length();
-            snap.visible_lod_count = compute_surface_lod_count(
-                body.node.radius_km,
-                dist_km,
-                viewport_px.y,
-                camera.fov_y_rad,
-                DEFAULT_MIN_SPACING_PX,
-                body.node.node_count,
-            );
+            let r_km = body.node.radius_km;
+            let node_count = body.node.node_count;
+            if let Some(r) = engaged_radar
+                && body.node.id == camera.focus_body
+            {
+                let k_3d = compute_surface_lod_count(
+                    r_km,
+                    r.saved_3d_distance_km.max(r_km * 1.05),
+                    viewport_px.y,
+                    camera.fov_y_rad,
+                    DEFAULT_MIN_SPACING_PX,
+                    node_count,
+                );
+                let k_radar = compute_radar_lod_count(
+                    r_km,
+                    r.radar_distance_km(viewport_px, camera.fov_y_rad),
+                    viewport_px.y,
+                    camera.fov_y_rad,
+                    DEFAULT_MIN_SPACING_PX,
+                    node_count,
+                );
+                let t = r.eased_unwrap_t();
+                snap.visible_lod_count = (f64::from(k_3d)
+                    + (f64::from(k_radar) - f64::from(k_3d)) * t)
+                    .round()
+                    .clamp(0.0, f64::from(node_count)) as u32;
+            } else {
+                let dist_km = (snap.heliocentric_km - eye_km).length();
+                snap.visible_lod_count = compute_surface_lod_count(
+                    r_km,
+                    dist_km,
+                    viewport_px.y,
+                    camera.fov_y_rad,
+                    DEFAULT_MIN_SPACING_PX,
+                    node_count,
+                );
+            }
         }
     }
 
