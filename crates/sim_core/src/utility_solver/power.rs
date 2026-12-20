@@ -3,11 +3,14 @@
 
 use crate::neumaier::NeumaierSum;
 use crate::types::{AstroNodeId, SimError};
-use crate::utility::{ConnectedPowerGridTelemetry, PowerCorridorEdge, UtilitySolverConfig};
+use crate::utility::{
+    ConnectedPowerGridTelemetry, PowerCorridorEdge, PowerCorridorFlow, UtilitySolverConfig,
+};
 use crate::utility_solver::power_dispatch::{
     PowerPassOutcome, charge_storage, discharge_storage, dispatch_source_tier, shed_priority_tiers,
 };
 use crate::utility_solver::power_eval::{apply_grid_stack_results, evaluate_grid_stacks};
+use crate::utility_solver::power_flow::solve_grid_edge_flows;
 use crate::utility_solver::power_grid::build_body_grids;
 use crate::utility_solver::scratch::UtilitySolverScratch;
 use crate::utility_solver::types::{DISPATCH_SOURCES, GridBuild, PrecomputedDiurnal};
@@ -20,8 +23,18 @@ pub(super) fn solve_power_pass(
     power_corridors: &[PowerCorridorEdge],
     scratch: &mut UtilitySolverScratch,
     grids_out: &mut Vec<ConnectedPowerGridTelemetry>,
+    flows_out: &mut Vec<PowerCorridorFlow>,
 ) -> Result<PowerPassOutcome, SimError> {
     grids_out.clear();
+    flows_out.clear();
+    flows_out.extend(power_corridors.iter().map(|e| PowerCorridorFlow {
+        corridor_id: e.id,
+        node_a: e.node_a,
+        node_b: e.node_b,
+        flow_gw: 0.0,
+        capacity_gw: e.capacity_gw as f32,
+        operational: e.operational,
+    }));
     scratch.fuel_burned_acc = [NeumaierSum::new(); 4];
     let diurnal = PrecomputedDiurnal::from_spec(config.diurnal_urban_curve);
     let idle = config.compute_idle_power_fraction.clamp(0.0, 1.0);
@@ -43,7 +56,7 @@ pub(super) fn solve_power_pass(
             let grid = scratch.grid_builds[g_idx];
             let telem = solve_single_grid(
                 body_id, has_o2, idle, diurnal, config.power_line_loss_per_1000km,
-                grid, scratch, &mut outcome,
+                grid, power_corridors, scratch, &mut outcome, flows_out,
             )?;
             grids_out.push(telem);
         }
@@ -62,8 +75,10 @@ fn solve_single_grid(
     diurnal: PrecomputedDiurnal,
     loss_per_1000km: f64,
     grid: GridBuild,
+    power_corridors: &[PowerCorridorEdge],
     scratch: &mut UtilitySolverScratch,
     outcome: &mut PowerPassOutcome,
+    flows_out: &mut [PowerCorridorFlow],
 ) -> Result<ConnectedPowerGridTelemetry, SimError> {
     let range = grid.stack_start..(grid.stack_start + grid.stack_len);
     for bucket in &mut scratch.grid_dispatch_stacks {
@@ -78,7 +93,7 @@ fn solve_single_grid(
 
     let (gen_gw, discharge_gw, load_gw, charge_gw, line_loss_gw, curtailed_gw, tier_f) =
         if ren_gen_gw >= d_total / (1.0 - loss_rate) {
-            resolve_surplus_grid(d_total, loss_rate, ren_gen_gw, scratch)
+            resolve_surplus_grid(body_id, d_total, loss_rate, ren_gen_gw, scratch)
         } else {
             resolve_deficit_grid(
                 body_id, has_o2, &tier_demand, d_total, loss_rate, ren_gen_gw, scratch,
@@ -95,6 +110,8 @@ fn solve_single_grid(
             &scratch.preset_specs,
         );
     }
+
+    solve_grid_edge_flows(body_id, grid, power_corridors, scratch, flows_out);
 
     let p0_f = if tier_demand[0] > 0.0 { tier_f[0] } else { 1.0 };
     let weighted_f = if d_total > 0.0 { (load_gw / d_total).clamp(0.0, 1.0) } else { 1.0 };
@@ -145,6 +162,7 @@ fn verify_and_record_grid(
 }
 
 fn resolve_surplus_grid(
+    body_id: AstroNodeId,
     d_total: f64,
     loss_rate: f64,
     ren_gen_gw: f64,
@@ -155,9 +173,11 @@ fn resolve_surplus_grid(
     let charge_gw = if scratch.grid_storage_stacks.is_empty() {
         0.0
     } else {
+        let nodes = scratch.body_nodes.get_mut(&body_id).expect("body exists");
         charge_storage(
             &scratch.grid_storage_stacks,
             surplus_deliverable,
+            nodes,
             &mut scratch.stacks,
             &scratch.preset_specs,
             &mut scratch.charge_caps,

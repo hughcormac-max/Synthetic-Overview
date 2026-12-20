@@ -62,6 +62,7 @@ pub fn draw_selection_card(
     Area::new(Id::unique("telemetry_selection_card"))
         .anchor(Align2::RIGHT_BOTTOM, [CARD_OFFSET_X, CARD_OFFSET_Y])
         .constrain(true)
+        .fade_in(false)
         .show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_min_width(min_width);

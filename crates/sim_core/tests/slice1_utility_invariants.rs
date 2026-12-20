@@ -203,12 +203,11 @@ fn check_graph_connected(adj: &[Vec<u32>]) -> bool {
 #[test]
 fn voronoi_euler_symmetry_connectivity_inline_and_speed() {
     let lenses = [
-        TelemetryLens::BoneWhite,
         TelemetryLens::Geography,
-        TelemetryLens::SovereigntyPop,
-        TelemetryLens::SolarPowerGrid,
+        TelemetryLens::Potential,
+        TelemetryLens::DarkNeutral,
     ];
-    assert_eq!(lenses.len(), 4);
+    assert_eq!(lenses.len(), 3);
 
     for &n in &[1u32, 4, 7, 8, 50, 320, 32_000] {
         let lattice = generate_fibonacci_lattice(n);
@@ -828,4 +827,123 @@ fn earth_32k_hourly_utility_performance_and_conservation() {
         "32k Earth hourly utility solve took {elapsed_ms:.2} ms (limit < 3 ms)"
     );
     let _ = elapsed_ms;
+}
+
+fn build_dc_flow_world(
+    node_count: u32,
+    gen_nodes: &[(u32, u32)],
+    load_nodes: &[(u32, u32)],
+    edges: &[(u32, u32, f64, f64, bool)],
+) -> World {
+    let mut world = World::new();
+    spawn_sun_and_earth(&mut world, 0.0, 0.0);
+    let mut gen_preset = preset(901, ClassAArchetype::PowerPlant, AssetOutput::PowerGw);
+    gen_preset.output_rate = 10.0;
+    gen_preset.power_source = Some(PowerSourceKind::Geothermal);
+    let mut load_preset = preset(902, ClassAArchetype::Housing, AssetOutput::PowerGw);
+    load_preset.power_draw_gw = 5.0;
+    load_preset.power_priority = PowerPriority::P0LifeSupportBootstrap;
+    let mut presets = HashMap::new();
+    presets.insert(gen_preset.preset_id, gen_preset);
+    presets.insert(load_preset.preset_id, load_preset);
+    world.insert_resource(UtilitySolverConfig {
+        presets,
+        ..UtilitySolverConfig::default()
+    });
+    for i in 0..node_count {
+        let mut stock = StockpileGrid::boxed_default();
+        stock.get_mut(CommodityId::new(ResourceCategory::Fuel, CommodityTier::T1)).current_kt = 10.0;
+        spawn_surface_node(&mut world, i, Vec3::X, Some(OrganisationId(0)), stock);
+        let mut env = world
+            .query::<(&NodeSpatial, &mut NodeEnvironment)>()
+            .iter_mut(&mut world)
+            .find(|(sp, _)| sp.id.node_index == i)
+            .expect("node env").1;
+        env.geothermal_kinetic_potential = 1.0;
+    }
+    let mut sid = 0u32;
+    for &(ni, count) in gen_nodes {
+        spawn_stack(&mut world, sid, ni, ClassAArchetype::PowerPlant, 901, OrganisationId(0), CommsLayer::PublicWeb, count, 0.0, false);
+        sid += 1;
+    }
+    for &(ni, count) in load_nodes {
+        spawn_stack(&mut world, sid, ni, ClassAArchetype::Housing, 902, OrganisationId(0), CommsLayer::PublicWeb, count, 0.0, false);
+        sid += 1;
+    }
+    let power_corridors = edges
+        .iter()
+        .enumerate()
+        .map(|(idx, &(a, b, dist, cap, op))| PowerCorridorEdge {
+            id: CorridorId(idx as u32),
+            node_a: SurfaceNodeId { body_id: EARTH_ID, node_index: a },
+            node_b: SurfaceNodeId { body_id: EARTH_ID, node_index: b },
+            distance_km: dist,
+            capacity_gw: cap,
+            operational: op,
+        })
+        .collect();
+    world.insert_resource(UtilityNetworkGraph {
+        power_corridors,
+        comms_corridors: Vec::new(),
+    });
+    world
+}
+
+#[test]
+fn dc_power_flow_kirchhoff_sign_parallel_loop_and_non_operational() {
+    // 1. Two-node sign test: node 0 generates, node 1 loads -> positive flow_gw.
+    let mut w_fwd = build_dc_flow_world(2, &[(0, 2)], &[(1, 2)], &[(0, 1, 100.0, 50.0, true)]);
+    step_hourly_utilities(&mut w_fwd).expect("fwd dc flow");
+    let fwd_flows = &w_fwd.resource::<UtilityStepTelemetry>().power_corridor_flows;
+    assert_eq!(fwd_flows.len(), 1);
+    assert!(fwd_flows[0].flow_gw > 9.0, "expected positive 0->1 flow, got {}", fwd_flows[0].flow_gw);
+
+    // Swap gen/load -> negative flow_gw of identical magnitude.
+    let mut w_rev = build_dc_flow_world(2, &[(1, 2)], &[(0, 2)], &[(0, 1, 100.0, 50.0, true)]);
+    step_hourly_utilities(&mut w_rev).expect("rev dc flow");
+    let rev_flows = &w_rev.resource::<UtilityStepTelemetry>().power_corridor_flows;
+    assert!((rev_flows[0].flow_gw + fwd_flows[0].flow_gw).abs() < 1.0e-4);
+
+    // Non-operational edge carries exact zero flow.
+    let mut w_off = build_dc_flow_world(2, &[(0, 2)], &[(1, 2)], &[(0, 1, 100.0, 50.0, false)]);
+    step_hourly_utilities(&mut w_off).expect("off dc flow");
+    let off_flows = &w_off.resource::<UtilityStepTelemetry>().power_corridor_flows;
+    assert_eq!(off_flows[0].flow_gw.to_bits(), 0.0_f32.to_bits());
+    assert!(!off_flows[0].operational);
+
+    // 2. Four-node parallel diamond (0 -> 1 -> 3 and 0 -> 2 -> 3), upper branch 2x conductance.
+    let edges = [
+        (0, 1, 100.0, 100.0, true),
+        (1, 3, 100.0, 100.0, true),
+        (0, 2, 100.0, 50.0, true),
+        (2, 3, 100.0, 50.0, true),
+    ];
+    let mut w_loop = build_dc_flow_world(4, &[(0, 3)], &[(3, 3)], &edges);
+    step_hourly_utilities(&mut w_loop).expect("loop dc flow");
+    let flows_a: Vec<f32> = w_loop
+        .resource::<UtilityStepTelemetry>()
+        .power_corridor_flows
+        .iter()
+        .map(|f| f.flow_gw)
+        .collect();
+    assert_eq!(flows_a.len(), 4);
+    // Upper branch (cap 100) carries 2x the flow of lower branch (cap 50).
+    let ratio = flows_a[0] / flows_a[2];
+    assert!((ratio - 2.0).abs() < 1.0e-3, "expected 2:1 loop share, got {ratio}");
+    // Kirchhoff conservation at intermediate nodes 1 and 2.
+    assert!((flows_a[0] - flows_a[1]).abs() < 1.0e-3, "KCL node 1");
+    assert!((flows_a[2] - flows_a[3]).abs() < 1.0e-3, "KCL node 2");
+    assert!((flows_a[0] + flows_a[2] - 15.0).abs() < 1.0e-2, "total injected = 15 GW");
+
+    // Bit-determinism on repeated step.
+    step_hourly_utilities(&mut w_loop).expect("loop dc flow repeat");
+    let flows_b: Vec<f32> = w_loop
+        .resource::<UtilityStepTelemetry>()
+        .power_corridor_flows
+        .iter()
+        .map(|f| f.flow_gw)
+        .collect();
+    for (a, b) in flows_a.iter().zip(flows_b.iter()) {
+        assert_eq!(a.to_bits(), b.to_bits(), "DC power flow must be bit-deterministic");
+    }
 }

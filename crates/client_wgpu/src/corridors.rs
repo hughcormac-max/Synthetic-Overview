@@ -2,10 +2,13 @@
 
 use std::f64::consts::PI;
 
-use glam::{DQuat, DVec3, Vec3};
+use glam::{DQuat, DVec3, Mat3, Vec3};
 use sim_core::{ChokepointStatus, TransportMode};
 
+use crate::flow_chain::ChainIsolationMask;
 use crate::logistics_cache::{CachedCorridor, LogisticsOverlayCache};
+use crate::overlay_caches::PowerOverlayCache;
+use crate::overlay_state::OverlayState;
 use crate::radar::{
     RADAR_CORRIDOR_FADE_END_DEG, RADAR_FULLY_UNWRAPPED_EPS, radar_corridor_antipodal_alpha,
     radar_icon_antipodal_alpha,
@@ -123,6 +126,263 @@ impl Default for OverlayVisibility {
     }
 }
 
+/// Dim idle connector alpha for background geographic context.
+const IDLE_CONNECTOR_ALPHA: f32 = 0.18;
+const IDLE_CONNECTOR_DIMMED_ALPHA: f32 = 0.10;
+const POWER_IDLE_RGB: [f32; 3] = [0.44, 0.58, 0.68];
+const POWER_IDLE_ALPHA: f32 = 0.15;
+const POWER_IDLE_DIMMED_ALPHA: f32 = 0.08;
+const POWER_SHORT_EDGE_KM: f64 = 220.0;
+const IDLE_HORIZON_CULL_MARGIN: f64 = 0.04;
+
+/// Body-local precomputed idle corridor / power connector dot cached across camera frames.
+#[derive(Debug, Clone, Copy)]
+pub struct PrecomputedIdleDotLocal {
+    pub unit_pos: Vec3,
+    pub lift_factor: f32,
+    pub lift_radius_km: f32,
+    pub size_px: f32,
+    pub color_rgba: [f32; 4],
+}
+
+/// Rebuilds body-local idle logistics and lean power connector dots into `out` (reusing capacity).
+pub fn build_earth_idle_dots_local(
+    out: &mut Vec<PrecomputedIdleDotLocal>,
+    logistics: &LogisticsOverlayCache,
+    power: &PowerOverlayCache,
+    isolation: &ChainIsolationMask,
+    unit_positions: &[DVec3],
+    radius_km: f64,
+    overlays: &OverlayState,
+) {
+    out.clear();
+    if overlays.show_logistics {
+        for corridor in &logistics.corridors {
+            let Some(style) = corridor_mode_style(corridor.mode) else {
+                continue;
+            };
+            if corridor.path_nodes.len() < 2 {
+                continue;
+            }
+            let alpha = if isolation.corridor_highlighted(corridor.id) {
+                IDLE_CONNECTOR_ALPHA
+            } else {
+                IDLE_CONNECTOR_DIMMED_ALPHA
+            };
+            let color = [style.color_rgba[0], style.color_rgba[1], style.color_rgba[2], alpha];
+            if corridor.mode == TransportMode::AirCargo {
+                append_air_cargo_arc_local(out, corridor, unit_positions, radius_km, style, color);
+            } else {
+                append_surface_corridor_chain_local(
+                    out, corridor, unit_positions, radius_km, style, color,
+                );
+            }
+        }
+    }
+    if overlays.show_power {
+        append_power_idle_dots_local(out, power, isolation, unit_positions, radius_km);
+    }
+}
+
+/// Projects cached body-local idle connector dots into `PointInstance` records.
+pub fn project_precomputed_idle_dots_radar(
+    out: &mut Vec<PointInstance>,
+    dots: &[PrecomputedIdleDotLocal],
+    center_km: DVec3,
+    radius_km: f64,
+    orient: DQuat,
+    eye_km: DVec3,
+    radar_ctx: Option<&RadarRenderContext<'_>>,
+) {
+    if dots.is_empty() {
+        return;
+    }
+    if let Some(ctx) = radar_ctx {
+        let fade_cutoff = RADAR_CORRIDOR_FADE_END_DEG.to_radians();
+        let fully_unwrapped = ctx.morph >= RADAR_FULLY_UNWRAPPED_EPS;
+        let morph_f32 = ctx.morph as f32;
+        out.reserve(dots.len());
+        for d in dots {
+            let (pos_rte, theta_rad) = ctx.morph_surface_pos_rte(
+                d.unit_pos.as_dvec3(), center_km, radius_km, f64::from(d.lift_factor), orient,
+            );
+            if fully_unwrapped && theta_rad >= fade_cutoff {
+                continue;
+            }
+            let fade = 1.0 - (1.0 - radar_corridor_antipodal_alpha(theta_rad)) * morph_f32;
+            let faded_alpha = d.color_rgba[3] * fade;
+            if faded_alpha < 0.01 {
+                continue;
+            }
+            out.push(PointInstance {
+                pos_rte: pos_rte.to_array(),
+                size_px: d.size_px,
+                normal_world: [0.0, 0.0, 0.0],
+                node_id: 0,
+                color_rgba: [d.color_rgba[0], d.color_rgba[1], d.color_rgba[2], faded_alpha],
+            });
+        }
+        return;
+    }
+
+    let rel_eye_local = orient.conjugate() * (eye_km - center_km);
+    let dist_km = rel_eye_local.length().max(1.0);
+    let eye_local_dir = (rel_eye_local / dist_km).as_vec3();
+    let cull_3d = dist_km > radius_km * 1.02;
+    let horizon_cos =
+        (((radius_km * AIR_CORRIDOR_LIFT) / dist_km).min(1.0) - IDLE_HORIZON_CULL_MARGIN) as f32;
+    let orient_mat = Mat3::from_quat(orient.as_quat());
+    let center_rte = (center_km - eye_km).as_vec3();
+
+    out.reserve(dots.len() / 2 + 16);
+    for d in dots {
+        if cull_3d && d.unit_pos.dot(eye_local_dir) < horizon_cos {
+            continue;
+        }
+        let n_w = orient_mat * d.unit_pos;
+        let pos_rte = center_rte + n_w * d.lift_radius_km;
+        out.push(PointInstance {
+            pos_rte: pos_rte.to_array(),
+            size_px: d.size_px,
+            normal_world: n_w.to_array(),
+            node_id: 0,
+            color_rgba: d.color_rgba,
+        });
+    }
+}
+
+fn append_power_idle_dots_local(
+    out: &mut Vec<PrecomputedIdleDotLocal>,
+    power: &PowerOverlayCache,
+    isolation: &ChainIsolationMask,
+    unit_positions: &[DVec3],
+    radius_km: f64,
+) {
+    let short_cos = (POWER_SHORT_EDGE_KM / radius_km.max(1.0)).cos();
+    let lift_f32 = SURFACE_CORRIDOR_LIFT as f32;
+    let lift_r = (radius_km * SURFACE_CORRIDOR_LIFT) as f32;
+    out.reserve(power.edges.len());
+    for pe in &power.edges {
+        let (Some(&u_a), Some(&u_b)) = (
+            unit_positions.get(pe.node_a as usize),
+            unit_positions.get(pe.node_b as usize),
+        ) else {
+            continue;
+        };
+        let alpha = if !pe.operational {
+            POWER_IDLE_DIMMED_ALPHA * 0.7
+        } else if isolation.power_edge_highlighted(pe.corridor_id) {
+            POWER_IDLE_ALPHA
+        } else {
+            POWER_IDLE_DIMMED_ALPHA
+        };
+        let color = [POWER_IDLE_RGB[0], POWER_IDLE_RGB[1], POWER_IDLE_RGB[2], alpha];
+        let dot = u_a.dot(u_b).clamp(-1.0, 1.0);
+        if dot >= short_cos {
+            let mid = (u_a + u_b).normalize_or_zero();
+            if mid.length_squared() > 1.0e-12 {
+                out.push(PrecomputedIdleDotLocal {
+                    unit_pos: mid.as_vec3(),
+                    lift_factor: lift_f32,
+                    lift_radius_km: lift_r,
+                    size_px: 1.35,
+                    color_rgba: color,
+                });
+            }
+            continue;
+        }
+        let arc_km = dot.acos() * radius_km;
+        let steps = ((arc_km / 110.0).round() as usize).clamp(2, 10);
+        for s in 1..steps {
+            let t = s as f64 / steps as f64;
+            let u = slerp_unit(u_a, u_b, t);
+            out.push(PrecomputedIdleDotLocal {
+                unit_pos: u.as_vec3(),
+                lift_factor: lift_f32,
+                lift_radius_km: lift_r,
+                size_px: 1.35,
+                color_rgba: color,
+            });
+        }
+    }
+}
+
+fn append_air_cargo_arc_local(
+    out: &mut Vec<PrecomputedIdleDotLocal>,
+    corridor: &CachedCorridor,
+    unit_positions: &[DVec3],
+    radius_km: f64,
+    style: CorridorVisualStyle,
+    color_rgba: [f32; 4],
+) {
+    let lift_span = style.lift_factor - SURFACE_CORRIDOR_LIFT;
+    let seg_count = corridor.path_nodes.len().saturating_sub(1);
+    if seg_count == 0 {
+        return;
+    }
+    for (seg_idx, pair) in corridor.path_nodes.windows(2).enumerate() {
+        let Some(&u_a) = unit_positions.get(pair[0] as usize) else {
+            continue;
+        };
+        let Some(&u_b) = unit_positions.get(pair[1] as usize) else {
+            continue;
+        };
+        let arc_km = u_a.dot(u_b).clamp(-1.0, 1.0).acos() * radius_km;
+        let max_steps = if seg_count == 1 { MAX_AIR_ARC_DOTS } else { MAX_SURFACE_SEGMENT_DOTS };
+        let steps = ((arc_km / style.dot_spacing_km).ceil() as usize).clamp(1, max_steps);
+        let end_step = if seg_idx + 1 == seg_count { steps + 1 } else { steps };
+        for s in 0..end_step {
+            let local_t = s as f64 / steps as f64;
+            let global_t = (seg_idx as f64 + local_t) / seg_count as f64;
+            let u = slerp_unit(u_a, u_b, local_t);
+            let lift = SURFACE_CORRIDOR_LIFT + lift_span * (PI * global_t).sin();
+            out.push(PrecomputedIdleDotLocal {
+                unit_pos: u.as_vec3(),
+                lift_factor: lift as f32,
+                lift_radius_km: (radius_km * lift) as f32,
+                size_px: style.size_px,
+                color_rgba,
+            });
+        }
+    }
+}
+
+fn append_surface_corridor_chain_local(
+    out: &mut Vec<PrecomputedIdleDotLocal>,
+    corridor: &CachedCorridor,
+    unit_positions: &[DVec3],
+    radius_km: f64,
+    style: CorridorVisualStyle,
+    color_rgba: [f32; 4],
+) {
+    let seg_count = corridor.path_nodes.len() - 1;
+    let lift_f32 = style.lift_factor as f32;
+    let lift_r = (radius_km * style.lift_factor) as f32;
+    for (seg_idx, pair) in corridor.path_nodes.windows(2).enumerate() {
+        let Some(&u_a) = unit_positions.get(pair[0] as usize) else {
+            continue;
+        };
+        let Some(&u_b) = unit_positions.get(pair[1] as usize) else {
+            continue;
+        };
+        let arc_km = u_a.dot(u_b).clamp(-1.0, 1.0).acos() * radius_km;
+        let steps = ((arc_km / style.dot_spacing_km).round() as usize)
+            .clamp(1, MAX_SURFACE_SEGMENT_DOTS);
+        let end_step = if seg_idx + 1 == seg_count { steps + 1 } else { steps };
+        for s in 0..end_step {
+            let t = s as f64 / steps as f64;
+            let u = slerp_unit(u_a, u_b, t);
+            out.push(PrecomputedIdleDotLocal {
+                unit_pos: u.as_vec3(),
+                lift_factor: lift_f32,
+                lift_radius_km: lift_r,
+                size_px: style.size_px,
+                color_rgba,
+            });
+        }
+    }
+}
+
 /// Appends enabled Earth Layer 2 corridor dot-chains and chokepoint/stalled-cargo SDF icons.
 #[allow(dead_code, clippy::too_many_arguments)]
 pub fn append_earth_logistics_overlays(
@@ -164,6 +424,39 @@ pub fn append_earth_logistics_overlays_radar(
     if visibility.show_chokepoints {
         append_earth_chokepoint_and_stalled_icons_radar(
             icons, overlay, unit_positions, center_km, radius_km, orient, eye_km, radar_ctx,
+        );
+    }
+}
+
+/// Appends dim idle logistics/power connectors and chokepoint/stalled-cargo icons.
+#[allow(clippy::too_many_arguments)]
+pub fn append_earth_overlay_context_radar(
+    points: &mut Vec<PointInstance>,
+    icons: &mut Vec<IconInstance>,
+    logistics: &LogisticsOverlayCache,
+    power: &PowerOverlayCache,
+    isolation: &ChainIsolationMask,
+    unit_positions: &[DVec3],
+    center_km: DVec3,
+    radius_km: f64,
+    orient: DQuat,
+    eye_km: DVec3,
+    overlays: &OverlayState,
+    radar_ctx: Option<&RadarRenderContext<'_>>,
+) {
+    let active_radar = radar_ctx.filter(|ctx| ctx.morph > 0.0);
+    if overlays.show_logistics || overlays.show_power {
+        let mut local_dots = Vec::new();
+        build_earth_idle_dots_local(
+            &mut local_dots, logistics, power, isolation, unit_positions, radius_km, overlays,
+        );
+        project_precomputed_idle_dots_radar(
+            points, &local_dots, center_km, radius_km, orient, eye_km, active_radar,
+        );
+    }
+    if overlays.show_chokepoints {
+        append_earth_chokepoint_and_stalled_icons_radar(
+            icons, logistics, unit_positions, center_km, radius_km, orient, eye_km, radar_ctx,
         );
     }
 }
@@ -334,23 +627,36 @@ fn append_air_cargo_arc(
     color_rgba: [f32; 4],
     radar_ctx: Option<&RadarRenderContext<'_>>,
 ) {
-    let Some(&u_start) = unit_positions.get(corridor.path_nodes[0] as usize) else {
-        return;
-    };
-    let Some(&u_end) = unit_positions.get(*corridor.path_nodes.last().unwrap() as usize) else {
-        return;
-    };
-    let arc_km = u_start.dot(u_end).clamp(-1.0, 1.0).acos() * radius_km;
-    let steps = ((arc_km / style.dot_spacing_km).ceil() as usize).clamp(2, MAX_AIR_ARC_DOTS);
     let lift_span = style.lift_factor - SURFACE_CORRIDOR_LIFT;
-    for s in 0..=steps {
-        let t = s as f64 / steps as f64;
-        let u = slerp_unit(u_start, u_end, t);
-        let lift = SURFACE_CORRIDOR_LIFT + lift_span * (PI * t).sin();
-        emit_corridor_dot(
-            out, u, center_km, radius_km, lift, orient, eye_km, style.size_px, color_rgba,
-            radar_ctx,
-        );
+    let seg_count = corridor.path_nodes.len().saturating_sub(1);
+    if seg_count == 0 {
+        return;
+    }
+    for (seg_idx, pair) in corridor.path_nodes.windows(2).enumerate() {
+        let Some(&u_a) = unit_positions.get(pair[0] as usize) else {
+            continue;
+        };
+        let Some(&u_b) = unit_positions.get(pair[1] as usize) else {
+            continue;
+        };
+        let arc_km = u_a.dot(u_b).clamp(-1.0, 1.0).acos() * radius_km;
+        let max_steps = if seg_count == 1 {
+            MAX_AIR_ARC_DOTS
+        } else {
+            MAX_SURFACE_SEGMENT_DOTS
+        };
+        let steps = ((arc_km / style.dot_spacing_km).ceil() as usize).clamp(1, max_steps);
+        let end_step = if seg_idx + 1 == seg_count { steps + 1 } else { steps };
+        for s in 0..end_step {
+            let local_t = s as f64 / steps as f64;
+            let global_t = (seg_idx as f64 + local_t) / seg_count as f64;
+            let u = slerp_unit(u_a, u_b, local_t);
+            let lift = SURFACE_CORRIDOR_LIFT + lift_span * (PI * global_t).sin();
+            emit_corridor_dot(
+                out, u, center_km, radius_km, lift, orient, eye_km, style.size_px, color_rgba,
+                radar_ctx,
+            );
+        }
     }
 }
 

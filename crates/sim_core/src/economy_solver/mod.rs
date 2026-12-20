@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
 use crate::assets::{AssetOutput, ClassAArchetype, ConstructionQueueItem};
-use crate::resources::{COMMODITY_TIER_COUNT, CommodityId, RESOURCE_CATEGORY_COUNT};
+use crate::resources::{COMMODITY_TIER_COUNT, CommodityId, RESOURCE_CATEGORY_COUNT, ResourceCategory};
 use crate::types::{AssetPresetId, SimError, TrialStage};
 use crate::world::NodeEconomy;
 
@@ -196,6 +196,24 @@ pub fn refresh_node_potentials(
     config: &EconomySolverConfig,
 ) -> Result<(), SimError> {
     refresh_all_node_potentials(world, config, None)
+}
+
+/// Returns unique consumed input categories and optional produced stockpile output category.
+pub fn preset_commodity_io(
+    spec: &EconomyPresetSpec,
+) -> (SmallVec<[ResourceCategory; 6]>, Option<ResourceCategory>) {
+    let mut inputs: SmallVec<[ResourceCategory; 6]> = SmallVec::new();
+    for inp in &spec.inputs {
+        let cat = inp.commodity.category;
+        if !inputs.contains(&cat) {
+            inputs.push(cat);
+        }
+    }
+    let output = match spec.output {
+        AssetOutput::Stockpile(cid) => Some(cid.category),
+        _ => None,
+    };
+    (inputs, output)
 }
 
 /// Recomputes `NodeInfrastructure` on every `SurfaceNode` strictly from live Class A `AssetStack`s.

@@ -9,29 +9,43 @@ use sim_core::{
 };
 
 use crate::logistics_cache::{LogisticsOverlayCache, NodeLogisticsSnapshot};
+use crate::overlay_caches::{EarthRecipeCache, NodePotentialTable, PowerOverlayCache};
+use crate::overlay_state::OverlayState;
 use crate::society_cache::{MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot};
 use crate::telemetry_detail::{AgentCardSnapshot, GovernanceSummarySnapshot};
 
-/// Uniform bone-white telemetry neutral RGB (`TelemetryLens::BoneWhite`).
+/// Uniform bone-white telemetry neutral RGB (retained for beacons, icons, and orbit dot chains).
 pub const BONE_WHITE_RGB: [f32; 3] = [0.92, 0.90, 0.85];
 
 /// High-population / healthy-grid crisp bone-white highlight RGB.
 pub const CRISP_BONE_RGB: [f32; 3] = [0.95, 0.93, 0.88];
 
-/// Unclaimed ocean muted dark slate RGB (`TelemetryLens::SovereigntyPop`).
-pub const UNCLAIMED_OCEAN_RGB: [f32; 3] = [0.11, 0.14, 0.18];
+/// Neutral slate ocean base RGB (`TelemetryLens::DarkNeutral`).
+pub const DARK_OCEAN_RGB: [f32; 3] = [0.12, 0.14, 0.17];
 
-/// Unclaimed land / non-Earth neutral slate RGB (`TelemetryLens::SovereigntyPop`).
-pub const UNCLAIMED_LAND_RGB: [f32; 3] = [0.24, 0.26, 0.29];
+/// Neutral slate land base RGB (`TelemetryLens::DarkNeutral`, ~0.20).
+pub const DARK_LAND_RGB: [f32; 3] = [0.20, 0.22, 0.25];
 
-/// Nightside base charcoal-slate RGB (`TelemetryLens::SolarPowerGrid`).
-pub const NIGHT_CHARCOAL_RGB: [f32; 3] = [0.10, 0.12, 0.16];
+/// Inactive / ocean scarcity potential slate RGB (`TelemetryLens::Potential`).
+pub const POTENTIAL_INACTIVE_RGB: [f32; 3] = [0.11, 0.13, 0.16];
 
-/// Terminator twilight slate RGB (`TelemetryLens::SolarPowerGrid`).
-pub const TWILIGHT_SLATE_RGB: [f32; 3] = [0.24, 0.26, 0.30];
+/// Surplus scarcity potential (`P / P_base < 0.98`) cool teal-blue RGB.
+pub const POTENTIAL_SURPLUS_RGB: [f32; 3] = [0.26, 0.56, 0.72];
 
-/// Peak sunlit monochrome bone-slate RGB (`TelemetryLens::SolarPowerGrid`).
-pub const DAY_MONOCHROME_RGB: [f32; 3] = [0.85, 0.84, 0.80];
+/// Balanced scarcity potential (`P / P_base ~ 1.0`) neutral slate RGB.
+pub const POTENTIAL_BALANCED_RGB: [f32; 3] = [0.34, 0.36, 0.40];
+
+/// Deficit scarcity potential (`P / P_base ~ 1.6`) warm amber RGB.
+pub const POTENTIAL_AMBER_RGB: [f32; 3] = [0.84, 0.60, 0.24];
+
+/// Severe deficit scarcity potential (`P / P_base >= 2.5`) rust-red RGB.
+pub const POTENTIAL_RUST_RGB: [f32; 3] = [0.80, 0.28, 0.22];
+
+/// Nightside damping multiplier for the independent `TERMINATOR` overlay.
+pub const TERMINATOR_NIGHT_MULT: f32 = 0.28;
+
+/// Subtle `GEO` base auto-dim multiplier when `FLOW` or `PWR` overlays are active.
+pub const GEO_OVERLAY_DIM_MULT: f32 = 0.68;
 
 /// Grid brownout accent (`0.50 <= power_fulfillment < 0.95`) amber-ochre RGB.
 pub const GRID_BROWNOUT_AMBER_RGB: [f32; 3] = [0.82, 0.62, 0.24];
@@ -42,12 +56,11 @@ pub const GRID_SHED_RUST_RGB: [f32; 3] = [0.74, 0.30, 0.24];
 /// Nominal Earth top-of-atmosphere solar constant in W/m^2.
 pub const NOMINAL_SOLAR_CONSTANT_W_M2: f64 = 1_361.0;
 
-/// Monochrome HUD top-bar buttons in canonical cycle order.
-pub const LENS_BUTTONS: [(&str, TelemetryLens); 4] = [
-    ("BONE", TelemetryLens::BoneWhite),
+/// Monochrome HUD top-bar base mode buttons in canonical cycle order.
+pub const LENS_BUTTONS: [(&str, TelemetryLens); 3] = [
     ("GEO", TelemetryLens::Geography),
-    ("SOV/POP", TelemetryLens::SovereigntyPop),
-    ("SOLAR/PWR", TelemetryLens::SolarPowerGrid),
+    ("POTENTIAL", TelemetryLens::Potential),
+    ("DARK", TelemetryLens::DarkNeutral),
 ];
 
 /// Restrained monochrome / muted tactical sovereign base tints (low saturation, calm luminance).
@@ -96,6 +109,9 @@ pub struct EarthTelemetryCache {
     pub country_labels: HashMap<OrganisationId, CountryLabel>,
     pub logistics: LogisticsOverlayCache,
     pub node_logistics: Vec<NodeLogisticsSnapshot>,
+    pub power: PowerOverlayCache,
+    pub potentials: NodePotentialTable,
+    pub recipes: EarthRecipeCache,
     pub node_cohorts: Vec<NodeCohortSnapshot>,
     pub orgs: Vec<OrgInspectorSnapshot>,
     pub macro_summary: Option<MacroSummarySnapshot>,
@@ -122,13 +138,12 @@ pub struct BodySolarFrame {
     pub is_star: bool,
 }
 
-/// Cycles `TelemetryLens` across all 4 modes on `KeyCode::KeyL`.
+/// Cycles `TelemetryLens` across the 3 base surface modes on `KeyCode::KeyL`.
 pub fn next_lens(lens: TelemetryLens) -> TelemetryLens {
     match lens {
-        TelemetryLens::BoneWhite => TelemetryLens::Geography,
-        TelemetryLens::Geography => TelemetryLens::SovereigntyPop,
-        TelemetryLens::SovereigntyPop => TelemetryLens::SolarPowerGrid,
-        TelemetryLens::SolarPowerGrid => TelemetryLens::BoneWhite,
+        TelemetryLens::Geography => TelemetryLens::Potential,
+        TelemetryLens::Potential => TelemetryLens::DarkNeutral,
+        TelemetryLens::DarkNeutral => TelemetryLens::Geography,
     }
 }
 
@@ -164,7 +179,7 @@ pub fn compute_body_solar_frame(
     }
 }
 
-/// Evaluates the final RGB color for a surface node under any of the 4 `TelemetryLens` variants.
+/// Evaluates the final RGB color for a surface node under a base `TelemetryLens` mode.
 pub fn evaluate_node_lens_color(
     lens: TelemetryLens,
     geo_rgb: [f32; 3],
@@ -173,38 +188,140 @@ pub fn evaluate_node_lens_color(
     meta: Option<&EarthNodeMeta>,
     utility: Option<&NodeUtilitySnapshot>,
 ) -> [f32; 3] {
-    match lens {
-        TelemetryLens::BoneWhite => BONE_WHITE_RGB,
+    let base = match lens {
         TelemetryLens::Geography => geo_rgb,
-        TelemetryLens::SovereigntyPop => match meta {
-            Some(m) => sovereignty_pop_color(m.sovereign_org_id, m.population, m.land_fraction < 0.5),
-            None => UNCLAIMED_LAND_RGB,
-        },
-        TelemetryLens::SolarPowerGrid => {
-            if solar_frame.is_star {
-                return CRISP_BONE_RGB;
+        TelemetryLens::Potential => meta.map_or(DARK_LAND_RGB, |m| {
+            if m.land_fraction < 0.5 { POTENTIAL_INACTIVE_RGB } else { POTENTIAL_BALANCED_RGB }
+        }),
+        TelemetryLens::DarkNeutral => meta.map_or(DARK_LAND_RGB, |m| {
+            if m.land_fraction < 0.5 { DARK_OCEAN_RGB } else { DARK_LAND_RGB }
+        }),
+    };
+    let _ = (unit_pos, solar_frame, utility);
+    base
+}
+
+/// Evaluates composed base + independent overlays (`GEO` dim, `POTENTIAL`, `TERMINATOR`, `POWER`).
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_composed_node_color(
+    lens: TelemetryLens,
+    geo_rgb: [f32; 3],
+    unit_pos: DVec3,
+    solar_frame: &BodySolarFrame,
+    meta: Option<&EarthNodeMeta>,
+    utility: Option<&NodeUtilitySnapshot>,
+    potential_ratio: Option<f32>,
+    overlays: &OverlayState,
+) -> [f32; 3] {
+    let mut rgb = match lens {
+        TelemetryLens::Geography => {
+            if overlays.has_active_flow_overlay() {
+                apply_geo_overlay_dim(geo_rgb)
+            } else {
+                geo_rgb
             }
-            let insol = meta.map_or(1.0, |m| f64::from(m.local_insolation_factor));
-            let (irrad, _) = compute_solar_irradiance(
-                unit_pos,
-                solar_frame.sun_local_dir,
-                solar_frame.r_au,
-                insol,
-                solar_frame.eclipse_factor,
-                NOMINAL_SOLAR_CONSTANT_W_M2,
-            );
-            let raw_cos = unit_pos.dot(solar_frame.sun_local_dir) as f32;
-            let (gen_gw, load_gw, fulfill) = utility.map_or((0.0, 0.0, 1.0), |u| {
-                (u.power_gen_gw, u.power_load_gw, u.power_fulfillment)
-            });
-            solar_power_grid_color(SolarPowerColorInput {
-                solar_irradiance_w_m2: irrad as f32,
-                cos_zenith: raw_cos,
-                power_gen_gw: gen_gw,
-                power_load_gw: load_gw,
-                power_fulfillment: fulfill,
-            })
         }
+        TelemetryLens::Potential => {
+            if let Some(m) = meta
+                && m.land_fraction < 0.5
+                && potential_ratio.is_none()
+            {
+                POTENTIAL_INACTIVE_RGB
+            } else {
+                potential_ratio_color(potential_ratio)
+            }
+        }
+        TelemetryLens::DarkNeutral => meta.map_or(DARK_LAND_RGB, |m| {
+            if m.land_fraction < 0.5 { DARK_OCEAN_RGB } else { DARK_LAND_RGB }
+        }),
+    };
+
+    if overlays.show_terminator {
+        let insol = meta.map_or(1.0, |m| m.local_insolation_factor);
+        rgb = apply_terminator_overlay(rgb, unit_pos, solar_frame, insol);
+    }
+    if overlays.show_power
+        && let Some(u) = utility
+    {
+        rgb = apply_power_grid_node_accent(rgb, u);
+    }
+    rgb
+}
+
+/// Applies subtle luminance damping to `GEO` when flow overlays are active.
+pub fn apply_geo_overlay_dim(rgb: [f32; 3]) -> [f32; 3] {
+    [
+        rgb[0] * GEO_OVERLAY_DIM_MULT,
+        rgb[1] * GEO_OVERLAY_DIM_MULT,
+        rgb[2] * GEO_OVERLAY_DIM_MULT,
+    ]
+}
+
+/// Maps a scarcity ratio (`P / P_base`) to cool surplus -> neutral slate -> warm amber/rust.
+pub fn potential_ratio_color(ratio: Option<f32>) -> [f32; 3] {
+    let Some(r) = ratio.filter(|v| v.is_finite() && *v > 0.0) else {
+        return POTENTIAL_INACTIVE_RGB;
+    };
+    if r < 0.98 {
+        let t = ((0.98 - r) / 0.63).clamp(0.0, 1.0);
+        lerp_rgb(POTENTIAL_BALANCED_RGB, POTENTIAL_SURPLUS_RGB, t)
+    } else if r <= 1.02 {
+        POTENTIAL_BALANCED_RGB
+    } else if r <= 1.65 {
+        let t = ((r - 1.02) / 0.63).clamp(0.0, 1.0);
+        lerp_rgb(POTENTIAL_BALANCED_RGB, POTENTIAL_AMBER_RGB, t)
+    } else {
+        let t = ((r - 1.65) / 1.35).clamp(0.0, 1.0);
+        lerp_rgb(POTENTIAL_AMBER_RGB, POTENTIAL_RUST_RGB, t)
+    }
+}
+
+/// Composes independent live solar terminator shading over any base surface RGB.
+pub fn apply_terminator_overlay(
+    base_rgb: [f32; 3],
+    unit_pos: DVec3,
+    solar_frame: &BodySolarFrame,
+    local_insolation_factor: f32,
+) -> [f32; 3] {
+    if solar_frame.is_star {
+        return base_rgb;
+    }
+    let (irrad, _) = compute_solar_irradiance(
+        unit_pos,
+        solar_frame.sun_local_dir,
+        solar_frame.r_au,
+        f64::from(local_insolation_factor),
+        solar_frame.eclipse_factor,
+        NOMINAL_SOLAR_CONSTANT_W_M2,
+    );
+    let cos_z = unit_pos.dot(solar_frame.sun_local_dir) as f32;
+    let lit = if cos_z <= -0.10 {
+        TERMINATOR_NIGHT_MULT
+    } else if cos_z < 0.14 {
+        let tw = ((cos_z + 0.10) / 0.24).clamp(0.0, 1.0);
+        let smooth = tw * tw * (3.0 - 2.0 * tw);
+        TERMINATOR_NIGHT_MULT + (0.90 - TERMINATOR_NIGHT_MULT) * smooth
+    } else {
+        let irrad_t = (irrad as f32 / NOMINAL_SOLAR_CONSTANT_W_M2 as f32).clamp(0.0, 1.0);
+        0.90 + 0.14 * irrad_t
+    };
+    [
+        (base_rgb[0] * lit).clamp(0.0, 1.0),
+        (base_rgb[1] * lit).clamp(0.0, 1.0),
+        (base_rgb[2] * lit).clamp(0.0, 1.0),
+    ]
+}
+
+/// Tints active power-grid nodes subtly by grid fulfillment when the `POWER` overlay is enabled.
+pub fn apply_power_grid_node_accent(base_rgb: [f32; 3], utility: &NodeUtilitySnapshot) -> [f32; 3] {
+    let has_grid = utility.power_load_gw > 1.0e-6 || utility.power_gen_gw > 1.0e-6;
+    if !has_grid {
+        return base_rgb;
+    }
+    if utility.power_fulfillment < 0.95 {
+        lerp_rgb(base_rgb, grid_health_accent(utility.power_fulfillment), 0.72)
+    } else {
+        lerp_rgb(base_rgb, CRISP_BONE_RGB, 0.22)
     }
 }
 
@@ -217,7 +334,7 @@ pub fn sovereign_base_rgb(org_id: OrganisationId) -> [f32; 3] {
     SOVEREIGN_TACTICAL_PALETTE[(x as usize) % SOVEREIGN_TACTICAL_PALETTE.len()]
 }
 
-/// Computes `TelemetryLens::SovereigntyPop` RGB for a single surface node.
+/// Computes `SovereigntyPop`-style RGB (retained for UI badges and utility tests).
 pub fn sovereignty_pop_color(
     sovereign_org_id: Option<OrganisationId>,
     population: u64,
@@ -225,9 +342,9 @@ pub fn sovereignty_pop_color(
 ) -> [f32; 3] {
     let Some(org_id) = sovereign_org_id else {
         return if is_ocean {
-            UNCLAIMED_OCEAN_RGB
+            DARK_OCEAN_RGB
         } else {
-            UNCLAIMED_LAND_RGB
+            DARK_LAND_RGB
         };
     };
 
@@ -239,39 +356,6 @@ pub fn sovereignty_pop_color(
     let pop_log = (1.0_f64 + population as f64).log10();
     let hub_t = ((pop_log - 1.5) / 6.0).clamp(0.0, 1.0) as f32;
     lerp_rgb(base, CRISP_BONE_RGB, hub_t * 0.92)
-}
-
-/// Computes `TelemetryLens::SolarPowerGrid` RGB for a single surface node.
-pub fn solar_power_grid_color(input: SolarPowerColorInput) -> [f32; 3] {
-    let has_grid = input.power_load_gw > 1.0e-6 || input.power_gen_gw > 1.0e-6;
-    let base = if input.cos_zenith <= 0.0 {
-        let twilight_t = ((input.cos_zenith + 0.14) / 0.14).clamp(0.0, 1.0);
-        lerp_rgb(NIGHT_CHARCOAL_RGB, TWILIGHT_SLATE_RGB, twilight_t * 0.65)
-    } else {
-        let irrad_t =
-            (input.solar_irradiance_w_m2 / NOMINAL_SOLAR_CONSTANT_W_M2 as f32).clamp(0.0, 1.0);
-        let solar_t = (0.65 * irrad_t + 0.35 * input.cos_zenith.clamp(0.0, 1.0)).powf(0.82);
-        lerp_rgb(TWILIGHT_SLATE_RGB, DAY_MONOCHROME_RGB, solar_t)
-    };
-
-    if !has_grid {
-        return base;
-    }
-
-    let health_color = grid_health_accent(input.power_fulfillment);
-    let activity = (input.power_load_gw.max(input.power_gen_gw) * 2.5 + 0.55).clamp(0.55, 1.0);
-    if input.cos_zenith <= 0.0 {
-        let glow_t = if input.power_fulfillment >= 0.95 {
-            0.78 * activity
-        } else {
-            0.90
-        };
-        lerp_rgb(base, health_color, glow_t)
-    } else if input.power_fulfillment >= 0.95 {
-        lerp_rgb(base, CRISP_BONE_RGB, 0.25 * activity)
-    } else {
-        lerp_rgb(base, health_color, 0.68)
-    }
 }
 
 /// Maps grid power fulfillment fraction to its tactical health accent color.

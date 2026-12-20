@@ -4,9 +4,9 @@ use std::fmt;
 use sim_core::{
     Agent, AssetStack, AstroNode, AstroNodeId, AstroPosition, EconomySolverConfig,
     GovernanceSolverConfig, GovernanceStepSummary, HOURLY_TICK_SEC, LogisticsSolverConfig,
-    MacroSolverConfig, MacroStepSummary, NationOrgRollups, NodeEconomy, NodeInfrastructure,
-    NodeSociety, NodeSpatial, NodeUtilitySnapshot, OperatingPermitTable, Organisation,
-    OrganisationId, ScalarFleetPool, SimClock, SimError, SocietySolverConfig,
+    LogisticsStepTelemetry, MacroSolverConfig, MacroStepSummary, NationOrgRollups, NodeEconomy,
+    NodeInfrastructure, NodeSociety, NodeSpatial, NodeUtilitySnapshot, OperatingPermitTable,
+    Organisation, OrganisationId, ScalarFleetPool, SimClock, SimError, SocietySolverConfig,
     SubOrgDivergenceState, SurfaceLogisticsGraph, SurfaceNodeId, TrialStage, UtilitySolverConfig,
     UtilityStepTelemetry, build_simulation_world, compute_world_state_hash, step_daily_economy,
     step_daily_governance, step_daily_logistics, step_daily_macro, step_daily_society,
@@ -15,7 +15,11 @@ use sim_core::{
 use sim_data::{BalanceCatalog, EARTH_ID, Earth32kSeedBundle, hydrate_earth_32k_world};
 
 use crate::logistics_cache::{
-    LogisticsOverlayCache, NodeLogisticsSnapshot, sync_earth_logistics_from_iter,
+    AirSnapContext, LogisticsOverlayCache, NodeLogisticsSnapshot, sync_earth_logistics_from_iter,
+};
+use crate::overlay_caches::{
+    EarthRecipeCache, NodePotentialTable, PowerOverlayCache, sync_earth_power_edges,
+    sync_earth_recipes,
 };
 use crate::society_cache::{
     MacroSummarySnapshot, NodeCohortSnapshot, OrgInspectorSnapshot, SocietySolverResources,
@@ -57,11 +61,15 @@ enum WorldOp<'a> {
     },
     ReadEarthUtility {
         out: &'a mut Vec<NodeUtilitySnapshot>,
+        power_out: &'a mut PowerOverlayCache,
         populated: &'a mut bool,
     },
     ReadEarthLogistics {
+        snap_ctx: Option<AirSnapContext<'a>>,
         overlay: &'a mut LogisticsOverlayCache,
         node_snapshots: &'a mut Vec<NodeLogisticsSnapshot>,
+        potentials: &'a mut NodePotentialTable,
+        recipes: &'a mut EarthRecipeCache,
         populated: &'a mut bool,
     },
     ReadEarthSociety {
@@ -279,24 +287,39 @@ impl SimWorldHandle {
                 let mut q = world.query::<(&AstroNode, &AstroPosition)>();
                 out.extend(q.iter(&world).map(|(n, p)| (n.id, *p)));
             }
-            WorldOp::ReadEarthUtility { out, populated } => {
+            WorldOp::ReadEarthUtility { out, power_out, populated } => {
                 *populated = world
                     .get_resource::<UtilityStepTelemetry>()
-                    .and_then(|t| t.body_nodes.get(&EARTH_ID))
-                    .is_some_and(|nodes| {
-                        out.clone_from(nodes);
-                        true
+                    .is_some_and(|t| {
+                        sync_earth_power_edges(&t.power_corridor_flows, power_out);
+                        if let Some(nodes) = t.body_nodes.get(&EARTH_ID) {
+                            out.clone_from(nodes);
+                            true
+                        } else {
+                            false
+                        }
                     });
             }
-            WorldOp::ReadEarthLogistics { overlay, node_snapshots, populated } => {
+            WorldOp::ReadEarthLogistics {
+                snap_ctx, overlay, node_snapshots, potentials, recipes, populated,
+            } => {
                 let mut q = world.query::<(&NodeSpatial, &NodeEconomy)>();
+                let mut q_stacks = world.query::<&AssetStack>();
                 let graph = world.get_resource::<SurfaceLogisticsGraph>();
+                let log_telem = world.get_resource::<LogisticsStepTelemetry>();
+                let econ_cfg = world.get_resource::<EconomySolverConfig>();
+                let p_base = econ_cfg.map(|c| &c.p_base);
                 *populated = sync_earth_logistics_from_iter(
                     q.iter(&world).map(|(s, e)| (s.id, e)),
                     graph,
+                    log_telem,
+                    p_base,
+                    snap_ctx,
                     overlay,
                     node_snapshots,
+                    potentials,
                 );
+                sync_earth_recipes(econ_cfg, q_stacks.iter(&world), recipes);
             }
             op @ (WorldOp::ReadEarthSociety { .. }
             | WorldOp::ReadCohortGridDetail { .. }
@@ -400,26 +423,37 @@ impl SimWorldHandle {
         &self.position_scratch
     }
 
-    /// Copies the latest Earth `NodeUtilitySnapshot` slice into `out`, reusing capacity.
-    pub fn read_earth_utility_snapshots(&mut self, out: &mut Vec<NodeUtilitySnapshot>) -> bool {
+    /// Copies the latest Earth `NodeUtilitySnapshot` slice and signed power flows into caches.
+    pub fn read_earth_utility_snapshots(
+        &mut self,
+        out: &mut Vec<NodeUtilitySnapshot>,
+        power_out: &mut PowerOverlayCache,
+    ) -> bool {
         let mut populated = false;
         (self.driver)(WorldOp::ReadEarthUtility {
             out,
+            power_out,
             populated: &mut populated,
         });
         populated
     }
 
-    /// Syncs Earth `LogisticsOverlayCache` and per-node `NodeLogisticsSnapshot`s from ECS state.
+    /// Syncs Earth logistics overlay, daily flows, potentials, and recipe bitmasks from ECS.
     pub fn read_earth_logistics_snapshots(
         &mut self,
+        snap_ctx: Option<AirSnapContext<'_>>,
         overlay: &mut LogisticsOverlayCache,
         node_snapshots: &mut Vec<NodeLogisticsSnapshot>,
+        potentials: &mut NodePotentialTable,
+        recipes: &mut EarthRecipeCache,
     ) -> bool {
         let mut populated = false;
         (self.driver)(WorldOp::ReadEarthLogistics {
+            snap_ctx,
             overlay,
             node_snapshots,
+            potentials,
+            recipes,
             populated: &mut populated,
         });
         populated

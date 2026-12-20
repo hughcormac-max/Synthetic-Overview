@@ -16,6 +16,7 @@ pub(super) fn build_body_grids(
 ) {
     scratch.grid_builds.clear();
     scratch.grid_stack_indices.clear();
+    scratch.grid_edge_indices.clear();
     let n = scratch.body_nodes.get(&body_id).map_or(0, Vec::len);
     if n == 0 {
         return;
@@ -106,7 +107,9 @@ fn populate_grid_edges(
     power_corridors: &[PowerCorridorEdge],
     scratch: &mut UtilitySolverScratch,
 ) {
-    for edge in power_corridors {
+    scratch.edge_grid_local.clear();
+    scratch.edge_grid_local.resize(power_corridors.len(), u32::MAX);
+    for (e_idx, edge) in power_corridors.iter().enumerate() {
         if !edge.operational || edge.capacity_gw <= 0.0 {
             continue;
         }
@@ -115,11 +118,32 @@ fn populate_grid_edges(
             if a < n && b < n {
                 let local = scratch.node_grid_local[a];
                 if local != u32::MAX {
+                    scratch.edge_grid_local[e_idx] = local;
                     let gb = &mut scratch.grid_builds[local as usize];
                     gb.edge_dist_cap_sum += edge.distance_km.max(0.0) * edge.capacity_gw;
                     gb.edge_cap_sum += edge.capacity_gw;
+                    gb.edge_len += 1;
                 }
             }
+        }
+    }
+
+    let grid_count = scratch.grid_builds.len();
+    let mut offset = 0usize;
+    scratch.grid_write_cursor.clear();
+    scratch.grid_write_cursor.reserve(grid_count);
+    for gb in &mut scratch.grid_builds {
+        gb.edge_start = offset;
+        scratch.grid_write_cursor.push(offset);
+        offset += gb.edge_len;
+    }
+    scratch.grid_edge_indices.resize(offset, 0);
+    for (e_idx, &local) in scratch.edge_grid_local.iter().enumerate() {
+        if local != u32::MAX {
+            let l = local as usize;
+            let pos = scratch.grid_write_cursor[l];
+            scratch.grid_edge_indices[pos] = e_idx;
+            scratch.grid_write_cursor[l] = pos + 1;
         }
     }
 }

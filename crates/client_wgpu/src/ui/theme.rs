@@ -8,7 +8,7 @@ use egui::{
     RichText, Sense, Shadow, Stroke, Ui, Visuals,
 };
 
-pub const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(12, 14, 18, 244);
+pub const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(12, 14, 18, 252);
 pub const WIDGET_BG: Color32 = Color32::from_rgb(22, 26, 32);
 pub const WIDGET_HOVER_BG: Color32 = Color32::from_rgb(36, 41, 49);
 pub const WIDGET_ACTIVE_BG: Color32 = Color32::from_rgb(56, 62, 70);

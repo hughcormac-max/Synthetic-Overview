@@ -989,3 +989,85 @@ fn rail_pipeline_cryospheric_subsea_fallback_and_air_cargo_geodesic() {
     assert!((air.distance_km - expected_gc).abs() <= 1.0e-9);
     assert!(air.delay_days <= 1);
 }
+
+#[test]
+fn logistics_step_telemetry_records_feeder_and_zero_delay_corridor_flows() {
+    let p0 = unit_from_lat_lon(0.0, 0.0);
+    let p1 = unit_from_lat_lon(0.0, 2.0);
+    let mut world = build_simulation_world(vec![make_earth_body(2)]);
+    let mut s0 = StockpileGrid::boxed_default();
+    let mut s1 = StockpileGrid::boxed_default();
+    let ore = CommodityId::new(ResourceCategory::Ore, CommodityTier::T1);
+    let fuel_t2 = CommodityId::new(ResourceCategory::Fuel, CommodityTier::T2);
+    let fuel_t3 = CommodityId::new(ResourceCategory::Fuel, CommodityTier::T3);
+    set_cell(&mut s0, ore, 900.0, 1_000.0, 500.0);
+    set_cell(&mut s0, fuel_t2, 100.0, 1_000.0, 500.0);
+    set_cell(&mut s0, fuel_t3, 100.0, 1_000.0, 500.0);
+    set_cell(&mut s1, ore, 50.0, 1_000.0, 500.0);
+    s0.get_mut(ore).potential_spot = 40.0;
+    s1.get_mut(ore).potential_spot = 200.0;
+    s0.get_mut(ore).potential_pipeline = 40.0;
+    s1.get_mut(ore).potential_pipeline = 200.0;
+
+    let dist = great_circle_distance_km(p0, p1, EARTH_RADIUS_KM);
+    spawn_surface_node(&mut world, 0, p0, SurfaceDomain::Lithic, &[(1, p1)], Some(OrganisationId(0)), s0);
+    spawn_surface_node(&mut world, 1, p1, SurfaceDomain::Lithic, &[(0, p0)], Some(OrganisationId(0)), s1);
+
+    let mut graph = SurfaceLogisticsGraph::default();
+    graph.insert_corridor(TransportCorridor {
+        id: CorridorId(10),
+        mode: TransportMode::AirCargo,
+        origin: nid(0),
+        destination: nid(1),
+        path: vec![nid(0), nid(1)],
+        distance_km: dist,
+        capacity_kt_day: 25.0,
+        conductance_k: 1.0,
+        delay_days: 0,
+        transit_orgs: smallvec![OrganisationId(0)],
+        chokepoints_crossed: SmallVec::new(),
+        in_transit: VecDeque::new(),
+    });
+    graph.insert_corridor(TransportCorridor {
+        id: CorridorId(11),
+        mode: TransportMode::Rail,
+        origin: nid(0),
+        destination: nid(1),
+        path: vec![nid(0), nid(1)],
+        distance_km: dist,
+        capacity_kt_day: 30.0,
+        conductance_k: 1.0,
+        delay_days: 2,
+        transit_orgs: smallvec![OrganisationId(0)],
+        chokepoints_crossed: SmallVec::new(),
+        in_transit: VecDeque::new(),
+    });
+    world.insert_resource(graph);
+    let mut cfg = LogisticsSolverConfig::default();
+    cfg.has_implicit_local_feeder.insert(BODY, true);
+    world.insert_resource(cfg);
+
+    let summary = step_daily_logistics(&mut world).expect("telemetry logistics step");
+    let telem = world
+        .get_resource::<sim_core::LogisticsStepTelemetry>()
+        .expect("LogisticsStepTelemetry resource");
+    assert_eq!(telem.day, 0);
+
+    let feeder_sum: f64 = telem.feeder_flows.iter().map(|f| f.mass_kt).sum();
+    let air_sum: f64 = telem
+        .corridor_daily_flows
+        .iter()
+        .filter(|f| f.corridor_id == CorridorId(10))
+        .map(|f| f.mass_kt)
+        .sum();
+    let rail_sum: f64 = telem
+        .corridor_daily_flows
+        .iter()
+        .filter(|f| f.corridor_id == CorridorId(11))
+        .map(|f| f.mass_kt)
+        .sum();
+    assert!((feeder_sum - summary.local_feeder_kt).abs() <= 1.0e-9);
+    assert!((air_sum - summary.air_cargo_kt).abs() <= 1.0e-9);
+    assert!((rail_sum - summary.rail_kt).abs() <= 1.0e-9);
+    assert!(feeder_sum > 0.0 && air_sum > 0.0 && rail_sum > 0.0);
+}

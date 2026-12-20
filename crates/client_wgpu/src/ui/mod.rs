@@ -6,6 +6,7 @@ pub mod econ_win;
 pub mod history;
 pub mod matrix_win;
 pub mod org_win;
+pub mod overlay_panel;
 pub mod selection_card;
 pub mod theme;
 pub mod top_bar;
@@ -28,6 +29,7 @@ pub use workspace_targets::ResolvedUiTargets;
 use egui::{Rect, Ui};
 use sim_core::{AstroNodeId, SimClock, TelemetryLens};
 
+use crate::overlay_state::OverlayState;
 use crate::picking::PickTarget;
 use crate::radar_hud::{RadarHudView, draw_radar_reticle};
 use crate::scene::SceneState;
@@ -36,6 +38,7 @@ use crate::ui::econ_win::{EconWindowState, draw_econ_window};
 use crate::ui::history::HistoryStore;
 use crate::ui::matrix_win::{MatrixWindowState, draw_matrix_window};
 use crate::ui::org_win::{OrgActiveSelection, OrgWindowState, draw_org_window};
+use crate::ui::overlay_panel::draw_overlay_panel;
 use crate::ui::selection_card::draw_selection_card;
 use crate::ui::top_bar::{TopBarActions, draw_top_bar};
 use crate::ui::trends_win::{TrendsWindowState, draw_trends_window};
@@ -131,8 +134,8 @@ impl UiWorkspace {
         ui: &mut Ui,
         clock: SimClock,
         lens: TelemetryLens,
-        show_corridors: bool,
-        show_chokepoints: bool,
+        overlays: &OverlayState,
+        overlay_panel_open: bool,
         hovered: Option<PickTarget>,
         selected: Option<PickTarget>,
         focused_body: AstroNodeId,
@@ -147,7 +150,7 @@ impl UiWorkspace {
             draw_radar_reticle(ui.ctx(), rv);
         }
         let mut actions = draw_top_bar(
-            ui, clock, lens, show_corridors, show_chokepoints,
+            ui, clock, lens, overlays, overlay_panel_open,
             self.body_drawer_open, &self.window_mgr, radar, scene,
         );
         if actions.toggle_body_drawer {
@@ -157,6 +160,16 @@ impl UiWorkspace {
             actions.focus_body = Some(body_id);
         }
         let safe_rect = ui.available_rect_before_wrap().shrink(6.0);
+        draw_overlay_panel(
+            ui.ctx(),
+            overlay_panel_open,
+            self.body_drawer_open,
+            safe_rect.min.y,
+            safe_rect.height() - 16.0,
+            overlays,
+            selected,
+            &mut actions.overlay_panel_actions,
+        );
         let sel_pinned = selected.map(pick_to_ui_target).is_some_and(|t| self.watch.is_pinned(t));
         draw_selection_card(
             ui, ui.ctx(), hovered, selected, focused_body, camera_dist_km,

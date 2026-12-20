@@ -7,22 +7,20 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sim_core::TelemetryLens;
 
-/// Surface lens mirror deriving `Serialize`/`Deserialize` without altering `sim_core`.
+/// Surface base mode mirror deriving `Serialize`/`Deserialize` without altering `sim_core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScenarioLens {
-    BoneWhite,
     Geography,
-    SovereigntyPop,
-    SolarPowerGrid,
+    Potential,
+    DarkNeutral,
 }
 
 impl From<ScenarioLens> for TelemetryLens {
     fn from(value: ScenarioLens) -> Self {
         match value {
-            ScenarioLens::BoneWhite => Self::BoneWhite,
             ScenarioLens::Geography => Self::Geography,
-            ScenarioLens::SovereigntyPop => Self::SovereigntyPop,
-            ScenarioLens::SolarPowerGrid => Self::SolarPowerGrid,
+            ScenarioLens::Potential => Self::Potential,
+            ScenarioLens::DarkNeutral => Self::DarkNeutral,
         }
     }
 }
@@ -80,6 +78,24 @@ pub struct StatePatch {
     pub lens: Option<ScenarioLens>,
     pub show_corridors: Option<bool>,
     pub show_chokepoints: Option<bool>,
+    #[serde(default)]
+    pub show_terminator: Option<bool>,
+    #[serde(default)]
+    pub show_logistics: Option<bool>,
+    #[serde(default)]
+    pub show_power: Option<bool>,
+    #[serde(default)]
+    pub potential_spot: Option<bool>,
+    #[serde(default)]
+    pub combine_resources: Option<bool>,
+    #[serde(default)]
+    pub resource_categories: Option<Vec<String>>,
+    #[serde(default)]
+    pub tier_filter: Option<String>,
+    #[serde(default)]
+    pub chain_isolation: Option<String>,
+    #[serde(default)]
+    pub overlay_panel_open: Option<bool>,
     pub body_list_open: Option<bool>,
     pub org_panel_open: Option<bool>,
     pub selected_org_id: Option<u32>,
@@ -180,6 +196,7 @@ pub enum StepAssertion {
     ExpectOrgPanelOpen(bool),
     ExpectSelectedAny(bool),
     ExpectMinPoints(usize),
+    ExpectMinDashes(usize),
     ExpectMinIcons(usize),
 }
 
@@ -340,57 +357,55 @@ pub fn build_smoke_scenario(software_adapter: bool, format: ProbeTextureFormat) 
 
 fn smoke_earth_steps(non_blank: &StepAssertion) -> Vec<ScenarioStep> {
     vec![
-        step_basic("earth_bone_white", Some(StatePatch {
-            focus_body: Some("Earth".into()),
-            lens: Some(ScenarioLens::BoneWhite),
-            yaw_deg: Some(15.0),
-            pitch_deg: Some(32.0),
-            distance_km: Some(26_000.0),
-            show_corridors: Some(true),
-            show_chokepoints: Some(true),
-            ..Default::default()
-        }), vec![
-            non_blank.clone(),
-            StepAssertion::ExpectLens(ScenarioLens::BoneWhite),
-            StepAssertion::ExpectMinPoints(1000),
-        ]),
-        step_basic("earth_geography", Some(StatePatch {
-            lens: Some(ScenarioLens::Geography),
-            ..Default::default()
-        }), vec![
-            non_blank.clone(),
-            StepAssertion::ExpectLens(ScenarioLens::Geography),
-            diff_from("earth_bone_white", 0.002, 1.0, 4),
-        ]),
-        step_basic("earth_sovereignty_pop", Some(StatePatch {
-            lens: Some(ScenarioLens::SovereigntyPop),
-            ..Default::default()
-        }), vec![
-            non_blank.clone(),
-            StepAssertion::ExpectLens(ScenarioLens::SovereigntyPop),
-            diff_from("earth_geography", 0.002, 1.0, 4),
-        ]),
         ScenarioStep {
-            label: "earth_solar_power_grid".into(),
+            label: "earth_geography".into(),
             width: None,
             height: None,
             pixels_per_point: None,
-            advance_hours: 6,
+            advance_hours: 24,
             state: Some(StatePatch {
-                lens: Some(ScenarioLens::SolarPowerGrid),
+                focus_body: Some("Earth".into()),
+                lens: Some(ScenarioLens::Geography),
+                yaw_deg: Some(15.0),
+                pitch_deg: Some(32.0),
+                distance_km: Some(26_000.0),
+                show_logistics: Some(true),
+                show_chokepoints: Some(true),
+                show_terminator: Some(false),
+                show_power: Some(false),
                 ..Default::default()
             }),
             inputs: Vec::new(),
             capture: true,
             checks: vec![
                 non_blank.clone(),
-                StepAssertion::ExpectLens(ScenarioLens::SolarPowerGrid),
-                diff_from("earth_sovereignty_pop", 0.002, 1.0, 4),
+                StepAssertion::ExpectLens(ScenarioLens::Geography),
+                StepAssertion::ExpectMinPoints(1000),
             ],
         },
+        step_basic("earth_potential", Some(StatePatch {
+            lens: Some(ScenarioLens::Potential),
+            ..Default::default()
+        }), vec![
+            non_blank.clone(),
+            StepAssertion::ExpectLens(ScenarioLens::Potential),
+            diff_from("earth_geography", 0.002, 1.0, 4),
+        ]),
+        step_basic("earth_dark_power_term", Some(StatePatch {
+            lens: Some(ScenarioLens::DarkNeutral),
+            show_terminator: Some(true),
+            show_power: Some(true),
+            ..Default::default()
+        }), vec![
+            non_blank.clone(),
+            StepAssertion::ExpectLens(ScenarioLens::DarkNeutral),
+            diff_from("earth_potential", 0.002, 1.0, 4),
+        ]),
         step_basic("earth_corr_on", Some(StatePatch {
             lens: Some(ScenarioLens::Geography),
-            show_corridors: Some(true),
+            show_terminator: Some(false),
+            show_power: Some(false),
+            show_logistics: Some(true),
             show_chokepoints: Some(true),
             face_node: Some(NodeSelector::ChokepointSlug("suez_canal".into())),
             ..Default::default()
@@ -402,7 +417,7 @@ fn smoke_earth_steps(non_blank: &StepAssertion) -> Vec<ScenarioStep> {
             },
         ]),
         step_basic("earth_corr_off", Some(StatePatch {
-            show_corridors: Some(false),
+            show_logistics: Some(false),
             show_chokepoints: Some(false),
             ..Default::default()
         }), vec![
@@ -410,7 +425,7 @@ fn smoke_earth_steps(non_blank: &StepAssertion) -> Vec<ScenarioStep> {
             diff_from("earth_corr_on", 0.0002, 0.8, 3),
         ]),
         step_basic("earth_org_inspector", Some(StatePatch {
-            show_corridors: Some(true),
+            show_logistics: Some(true),
             show_chokepoints: Some(true),
             org_panel_open: Some(true),
             selected_node: Some(NodeSelector::NearestLatLon { lat_deg: 51.5, lon_deg: -0.1 }),
@@ -526,7 +541,7 @@ fn smoke_solar_steps(non_blank: &StepAssertion) -> Vec<ScenarioStep> {
                 zoom_steps: None,
             }),
             focus_body: Some("Mars".into()),
-            lens: Some(ScenarioLens::BoneWhite),
+            lens: Some(ScenarioLens::Geography),
             yaw_deg: Some(25.0),
             pitch_deg: Some(22.0),
             distance_km: Some(14_000.0),

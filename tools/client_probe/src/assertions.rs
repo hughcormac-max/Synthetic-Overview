@@ -40,6 +40,7 @@ pub struct EvalContext<'a> {
     pub viewport_px: Vec2,
     pub wgpu_errors: &'a [String],
     pub draw_points: usize,
+    pub draw_dashes: usize,
     pub draw_icons: usize,
     pub pixel_stats: PixelStats,
     pub image: &'a RgbaImage,
@@ -163,6 +164,12 @@ fn evaluate_single_assertion(
             passed: ctx.draw_points >= *min_pts,
             observed: ctx.draw_points.to_string(),
             bound: format!(">= {min_pts}"),
+        },
+        StepAssertion::ExpectMinDashes(min_dashes) => AssertionOutcome {
+            name: "min_dashes".into(),
+            passed: ctx.draw_dashes >= *min_dashes,
+            observed: ctx.draw_dashes.to_string(),
+            bound: format!(">= {min_dashes}"),
         },
         StepAssertion::ExpectMinIcons(min_icons) => AssertionOutcome {
             name: "min_icons".into(),

@@ -41,7 +41,8 @@ pub use assets::{
 pub use clock::{J2000_TO_2030_SEC, MAX_TIME_SCALE, MIN_TIME_SCALE, SimClock};
 pub use economy_solver::{
     ConstructionQueue, EconomyPresetSpec, EconomyRecipeInput, EconomySolverConfig,
-    EconomyStepSummary, recompute_node_infrastructure, refresh_node_potentials, step_daily_economy,
+    EconomyStepSummary, preset_commodity_io, recompute_node_infrastructure,
+    refresh_node_potentials, step_daily_economy,
 };
 pub use ephemeris::{
     KeplerianElements, OrbitalState, evaluate_keplerian_state, sample_orbit_uniform_arclength,
@@ -68,8 +69,9 @@ pub use logistics::{
     StalledCargoKey, SurfaceLogisticsGraph, TerminalTier, TransportCorridor, TransportMode,
 };
 pub use logistics_solver::{
-    ChokepointEventSummary, LogisticsSolverConfig, LogisticsStepSummary, ModeTransportSpec,
-    RoutedPath, rebuild_node_to_routes, route_corridor_astar, route_corridor_astar_on_graph,
+    ChokepointEventSummary, CorridorFlowRecord, FeederFlowRecord, LogisticsSolverConfig,
+    LogisticsStepSummary, LogisticsStepTelemetry, ModeTransportSpec, RoutedPath,
+    rebuild_node_to_routes, route_corridor_astar, route_corridor_astar_on_graph,
     set_chokepoint_status, step_daily_logistics,
 };
 pub use macro_solver::{
@@ -107,9 +109,9 @@ pub use types::{
 pub use utility::{
     CommsCorridorEdge, CommsLayer, ComputeInterface, ComputeNetworkTelemetry,
     ConnectedPowerGridTelemetry, DiurnalCurveSpec, HOURLY_TICK_SEC, NodeUtilitySnapshot,
-    PowerCorridorEdge, PowerPriority, PowerSourceKind, UtilityFuelSpec, UtilityNetworkGraph,
-    UtilityPresetSpec, UtilitySolverConfig, UtilityStepSummary, UtilityStepTelemetry,
-    evaluate_diurnal_multiplier,
+    PowerCorridorEdge, PowerCorridorFlow, PowerPriority, PowerSourceKind, UtilityFuelSpec,
+    UtilityNetworkGraph, UtilityPresetSpec, UtilitySolverConfig, UtilityStepSummary,
+    UtilityStepTelemetry, evaluate_diurnal_multiplier,
 };
 pub use utility_solver::{
     AU_KM, body_orientation, compute_eclipse_factor, compute_local_solar_hour,

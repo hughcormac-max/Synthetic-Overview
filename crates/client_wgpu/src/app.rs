@@ -16,14 +16,16 @@ use crate::gpu_session::GpuSession;
 use crate::hud::{HudActions, HudState};
 use crate::input::{MouseInputOutcome, PointerController};
 use crate::lenses::next_lens;
+use crate::overlay_render_cache::OverlayRenderCache;
 use crate::picking::{PickBodyRef, PickConfig, PickTarget, pick_scene};
 use crate::radar::{RadarScreenTransform, RadarViewState};
 use crate::radar_hud::RadarHudView;
 use crate::radar_picking::{
     nearest_surface_node, pick_radar_surface_node, select_initial_radar_center,
 };
+use crate::renderer::FrameDrawLists;
 use crate::scene::SceneState;
-use crate::scene_render::{OverlayVisibility, build_draw_lists_with_radar};
+use crate::scene_render::fill_draw_lists_with_radar_cached;
 use crate::ui::org_win::OrgActiveSelection;
 use crate::ui::{UiAction, UiTarget, UiWindowKind};
 
@@ -36,6 +38,8 @@ pub struct ClientApp {
     pub radar: RadarViewState,
     gpu: Option<GpuSession>,
     pointer: PointerController,
+    overlay_cache: OverlayRenderCache,
+    draw_lists: FrameDrawLists,
     last_frame: Instant,
 }
 
@@ -65,6 +69,8 @@ impl ClientApp {
             radar: RadarViewState::new(initial_focus, focus_radius),
             gpu: None,
             pointer: PointerController::default(),
+            overlay_cache: OverlayRenderCache::default(),
+            draw_lists: FrameDrawLists::default(),
             last_frame: Instant::now(),
         };
         app.sync_ui_telemetry();
@@ -218,7 +224,19 @@ impl ClientApp {
         if let Some(lens) = actions.set_lens {
             self.hud.lens = lens;
         }
-        self.hud.apply_overlay_toggles(actions.toggle_corridors, actions.toggle_chokepoints);
+        if actions.toggle_terminator {
+            self.hud.overlays.show_terminator = !self.hud.overlays.show_terminator;
+        }
+        if actions.toggle_power {
+            self.hud.overlays.show_power = !self.hud.overlays.show_power;
+        }
+        if actions.toggle_overlay_panel {
+            self.hud.overlay_panel_open = !self.hud.overlay_panel_open;
+        }
+        self.hud.apply_overlay_toggles(actions.toggle_logistics, actions.toggle_chokepoints);
+        for op in actions.overlay_panel_actions {
+            self.hud.apply_overlay_panel_action(op);
+        }
         if let Some(body_id) = actions.focus_body {
             self.focus_body(body_id, true);
             self.hud.selected = Some(PickTarget::AstroBeacon(body_id));
@@ -371,8 +389,20 @@ impl ClientApp {
         match code {
             KeyCode::Space => self.scene.toggle_pause(),
             KeyCode::KeyL => self.toggle_lens(),
+            KeyCode::KeyD => {
+                self.hud.overlays.show_terminator = !self.hud.overlays.show_terminator;
+            }
             KeyCode::KeyC => self.hud.apply_overlay_toggles(true, false),
+            KeyCode::KeyP => {
+                self.hud.overlays.show_power = !self.hud.overlays.show_power;
+            }
             KeyCode::KeyK => self.hud.apply_overlay_toggles(false, true),
+            KeyCode::KeyF => {
+                self.hud.overlay_panel_open = !self.hud.overlay_panel_open;
+            }
+            KeyCode::KeyI => {
+                self.hud.overlays.chain_isolation = self.hud.overlays.chain_isolation.next();
+            }
             KeyCode::KeyO => {
                 self.hud.toggle_window(UiWindowKind::Org);
                 self.sync_ui_telemetry();
@@ -508,7 +538,19 @@ impl ClientApp {
         dt_sec: f64,
         viewport_px: Vec2,
         pointer_over_ui: bool,
-    ) -> crate::renderer::FrameDrawLists {
+    ) -> FrameDrawLists {
+        let mut lists = FrameDrawLists::default();
+        self.fill_frame_draw_lists(dt_sec, viewport_px, pointer_over_ui, &mut lists);
+        lists
+    }
+
+    fn fill_frame_draw_lists(
+        &mut self,
+        dt_sec: f64,
+        viewport_px: Vec2,
+        pointer_over_ui: bool,
+        out_lists: &mut FrameDrawLists,
+    ) {
         if dt_sec > 0.0 {
             self.scene.step(dt_sec);
         }
@@ -526,19 +568,18 @@ impl ClientApp {
             self.update_hover_pick(viewport_px);
         }
 
-        build_draw_lists_with_radar(
+        fill_draw_lists_with_radar_cached(
+            out_lists,
+            Some(&mut self.overlay_cache),
             &self.scene,
             &self.camera,
             viewport_px,
             self.hud.lens,
-            OverlayVisibility {
-                show_corridors: self.hud.show_corridors,
-                show_chokepoints: self.hud.show_chokepoints,
-            },
+            &self.hud.overlays,
             self.hud.hovered,
             self.hud.selected,
             Some(&self.radar),
-        )
+        );
     }
 
     /// Returns the read-only `RadarHudView` when Radar Mode is engaged.
@@ -615,8 +656,8 @@ impl ClientApp {
             .gpu
             .as_ref()
             .is_some_and(|g| g.egui_ctx.egui_wants_pointer_input());
-        let draw_lists =
-            self.prepare_deterministic_draw_lists(dt_sec, viewport_px, pointer_over_ui);
+        let mut draw_lists = std::mem::take(&mut self.draw_lists);
+        self.fill_frame_draw_lists(dt_sec, viewport_px, pointer_over_ui, &mut draw_lists);
         let radar_hud_view = self.radar.is_engaged().then(|| {
             let body_name = self
                 .scene
@@ -641,6 +682,7 @@ impl ClientApp {
         } else {
             HudActions::default()
         };
+        self.draw_lists = draw_lists;
         self.apply_hud_actions(actions);
     }
 }

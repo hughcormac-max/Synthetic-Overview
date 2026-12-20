@@ -175,6 +175,17 @@ pub(crate) struct UtilitySolverScratch {
     pub node_grid_local: Vec<u32>,
     pub grid_builds: Vec<GridBuild>,
     pub grid_stack_indices: Vec<usize>,
+    pub grid_edge_indices: Vec<usize>,
+    pub edge_grid_local: Vec<u32>,
+    pub flow_node_global: Vec<u32>,
+    pub flow_global_to_local: Vec<u32>,
+    pub flow_diag: Vec<f64>,
+    pub flow_rhs: Vec<f64>,
+    pub flow_x: Vec<f64>,
+    pub flow_r: Vec<f64>,
+    pub flow_z: Vec<f64>,
+    pub flow_p: Vec<f64>,
+    pub flow_ap: Vec<f64>,
     pub root_to_local: Vec<u32>,
     pub root_to_local_touched: Vec<u32>,
     pub grid_seen_node: Vec<usize>,
@@ -264,6 +275,9 @@ impl UtilitySolverScratch {
         }
         if self.node_cap_sum.len() < n {
             self.node_cap_sum.resize(n, 0.0);
+        }
+        if self.flow_global_to_local.len() < n {
+            self.flow_global_to_local.resize(n, u32::MAX);
         }
     }
 

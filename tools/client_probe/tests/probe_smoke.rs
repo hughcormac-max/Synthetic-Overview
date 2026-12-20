@@ -16,7 +16,7 @@ fn smoke_scenario_validates_cleanly() {
 fn scenario_validation_rejects_bad_diff_ref_and_duplicate_labels() {
     let mut sc = build_smoke_scenario(false, ProbeTextureFormat::Rgba8Unorm);
     sc.steps.push(ScenarioStep {
-        label: "earth_bone_white".into(),
+        label: "earth_geography".into(),
         width: None,
         height: None,
         pixels_per_point: None,

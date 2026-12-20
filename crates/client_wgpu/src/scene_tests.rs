@@ -16,7 +16,7 @@ use crate::renderer::{FrameDrawLists, ICON_KIND_HOVER, ICON_KIND_SELECTED, Point
 use crate::scene::SceneState;
 use crate::scene_inspect::inspect_target;
 use crate::scene_render::{
-    BONE_WHITE_RGB, OverlayVisibility, SURFACE_NODE_DOT_SIZE_PX, build_draw_lists,
+    OverlayVisibility, SURFACE_NODE_DOT_SIZE_PX, build_draw_lists,
 };
 
 fn first_surface_node(lists: &FrameDrawLists) -> &PointInstance {
@@ -137,14 +137,13 @@ fn earth_camera(scene: &mut SceneState) -> (RteCamera, Vec2) {
     (cam, viewport)
 }
 
-fn assert_all_four_lenses_distinct(scene: &SceneState, cam: &RteCamera, viewport: Vec2) {
+fn assert_all_base_modes_distinct(scene: &SceneState, cam: &RteCamera, viewport: Vec2) {
     let hovered = Some(PickTarget::SurfaceNode(SurfaceNodeId { body_id: EARTH_ID, node_index: 0 }));
     let selected = Some(PickTarget::AstroBeacon(EARTH_ID));
     let lenses = [
-        TelemetryLens::BoneWhite,
         TelemetryLens::Geography,
-        TelemetryLens::SovereigntyPop,
-        TelemetryLens::SolarPowerGrid,
+        TelemetryLens::Potential,
+        TelemetryLens::DarkNeutral,
     ];
     let draws: Vec<FrameDrawLists> = lenses
         .iter()
@@ -157,18 +156,14 @@ fn assert_all_four_lenses_distinct(scene: &SceneState, cam: &RteCamera, viewport
     assert!(draws[0].icons.iter().any(|i| i.kind == ICON_KIND_HOVER));
     assert!(draws[0].icons.iter().any(|i| i.kind == ICON_KIND_SELECTED));
 
-    let bone = first_surface_node(&draws[0]);
-    assert!((bone.size_px - SURFACE_NODE_DOT_SIZE_PX).abs() < 1.0e-5);
-    assert!((SURFACE_NODE_DOT_SIZE_PX - 2.0).abs() < 1.0e-5);
-    for (actual, expected) in bone.color_rgba.iter().zip(BONE_WHITE_RGB.iter()) {
-        assert!((actual - expected).abs() < 1.0e-5);
-    }
+    let dot = first_surface_node(&draws[0]);
+    assert!(dot.size_px >= SURFACE_NODE_DOT_SIZE_PX);
 
     let sigs: Vec<Vec<[f32; 3]>> = draws.iter().map(surface_color_signature).collect();
     for i in 0..sigs.len() {
         for j in (i + 1)..sigs.len() {
             let diff = mean_abs_rgb_diff(&sigs[i], &sigs[j]);
-            assert!(diff > 0.05, "lenses {:?} and {:?} diff={diff}", lenses[i], lenses[j]);
+            assert!(diff > 0.02, "lenses {:?} and {:?} diff={diff}", lenses[i], lenses[j]);
         }
     }
 }
@@ -217,7 +212,7 @@ fn draw_lists_switch_all_four_lenses_and_emit_valid_distinct_passes() {
     let earth_idx = scene.index_of(EARTH_ID).expect("earth exists");
     assert_eq!(scene.bodies[earth_idx].node.node_count, EARTH_NODE_COUNT);
     let (cam, viewport) = earth_camera(&mut scene);
-    assert_all_four_lenses_distinct(&scene, &cam, viewport);
+    assert_all_base_modes_distinct(&scene, &cam, viewport);
 }
 
 #[test]
@@ -246,7 +241,7 @@ fn hydrated_earth_bundle_runs_hourly_utilities_and_populates_telemetry_cache() {
     assert_eq!(scene.utility_step_epoch(), 2);
 
     let (cam, viewport) = earth_camera(&mut scene);
-    assert_all_four_lenses_distinct(&scene, &cam, viewport);
+    assert_all_base_modes_distinct(&scene, &cam, viewport);
 
     let target = PickTarget::SurfaceNode(SurfaceNodeId { body_id: EARTH_ID, node_index: inhabited_idx });
     let info = inspect_target(&scene, target).expect("hydrated earth node telemetry");

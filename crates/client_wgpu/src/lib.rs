@@ -5,6 +5,10 @@
 pub mod app;
 pub mod camera;
 pub(crate) mod corridors;
+pub mod flow_chain;
+pub mod flow_dashes;
+#[cfg(test)]
+mod flow_overlays_tests;
 mod gpu_common;
 pub mod gpu_session;
 pub mod hud;
@@ -13,6 +17,9 @@ pub mod lenses;
 pub mod logistics_cache;
 pub(crate) mod logistics_fmt;
 pub mod offscreen;
+pub mod overlay_caches;
+pub mod overlay_render_cache;
+pub mod overlay_state;
 pub mod picking;
 pub mod radar;
 pub mod radar_hud;

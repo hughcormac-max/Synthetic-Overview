@@ -135,6 +135,9 @@ pub fn build_hydrated_earth_telemetry(
         country_labels,
         logistics: LogisticsOverlayCache::default(),
         node_logistics: Vec::new(),
+        power: crate::overlay_caches::PowerOverlayCache::default(),
+        potentials: crate::overlay_caches::NodePotentialTable::default(),
+        recipes: crate::overlay_caches::EarthRecipeCache::default(),
         node_cohorts: Vec::new(),
         orgs: Vec::new(),
         macro_summary: None,
@@ -166,6 +169,9 @@ pub fn build_fallback_earth_telemetry(earth_seed: Option<&EarthSeed>) -> EarthTe
         country_labels: HashMap::new(),
         logistics: LogisticsOverlayCache::default(),
         node_logistics: Vec::new(),
+        power: crate::overlay_caches::PowerOverlayCache::default(),
+        potentials: crate::overlay_caches::NodePotentialTable::default(),
+        recipes: crate::overlay_caches::EarthRecipeCache::default(),
         node_cohorts: Vec::new(),
         orgs: Vec::new(),
         macro_summary: None,
@@ -183,6 +189,7 @@ fn build_body_cache(node: &AstroNode, earth_seed: Option<&EarthSeed>) -> BodyCac
         node.id == EARTH_ID && earth_seed.is_some_and(|seed| seed.node_count == node.node_count);
 
     let mut lod_unit_positions = Vec::with_capacity(lod_order.len());
+    let mut lod_unit_positions_f32 = Vec::with_capacity(lod_order.len());
     let mut lod_node_indices = Vec::with_capacity(lod_order.len());
     let mut lod_geo_rgb = Vec::with_capacity(lod_order.len());
     for &node_index in &lod_order {
@@ -190,6 +197,7 @@ fn build_body_cache(node: &AstroNode, earth_seed: Option<&EarthSeed>) -> BodyCac
             continue;
         };
         lod_unit_positions.push(u);
+        lod_unit_positions_f32.push(u.as_vec3());
         lod_node_indices.push(node_index);
         let rgb = if use_earth_seed
             && let Some(rec) = earth_seed.and_then(|s| s.records.get(node_index as usize))
@@ -212,6 +220,7 @@ fn build_body_cache(node: &AstroNode, earth_seed: Option<&EarthSeed>) -> BodyCac
         node: node.clone(),
         unit_positions,
         lod_unit_positions,
+        lod_unit_positions_f32,
         lod_node_indices,
         lod_geo_rgb,
         spatial_grid,

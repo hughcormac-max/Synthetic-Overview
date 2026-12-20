@@ -4,6 +4,7 @@ use egui::{Frame, Margin, Panel, Stroke, Ui};
 use sim_core::{AstroNodeId, SimClock, TelemetryLens};
 
 use crate::lenses::LENS_BUTTONS;
+use crate::overlay_state::OverlayState;
 use crate::radar_hud::RadarHudView;
 use crate::scene::SceneState;
 use crate::society_cache::MacroSummarySnapshot;
@@ -31,13 +32,17 @@ pub struct TopBarActions {
     pub toggle_pause: bool,
     pub set_time_scale: Option<f64>,
     pub set_lens: Option<TelemetryLens>,
-    pub toggle_corridors: bool,
+    pub toggle_terminator: bool,
+    pub toggle_logistics: bool,
+    pub toggle_power: bool,
     pub toggle_chokepoints: bool,
+    pub toggle_overlay_panel: bool,
     pub focus_body: Option<AstroNodeId>,
     pub toggle_radar: bool,
     pub align_north: bool,
     pub toggle_body_drawer: bool,
     pub ui_actions: Vec<UiAction>,
+    pub overlay_panel_actions: Vec<crate::ui::overlay_panel::OverlayPanelAction>,
 }
 
 /// Renders the lean monotone top bar using `horizontal_wrapped` so `960x600` never clips.
@@ -46,8 +51,8 @@ pub fn draw_top_bar(
     ui: &mut Ui,
     clock: SimClock,
     lens: TelemetryLens,
-    show_corridors: bool,
-    show_chokepoints: bool,
+    overlays: &OverlayState,
+    overlay_panel_open: bool,
     body_drawer_open: bool,
     window_mgr: &WindowManager,
     radar: Option<&RadarHudView<'_>>,
@@ -70,8 +75,8 @@ pub fn draw_top_bar(
                 draw_map_cluster(
                     ui,
                     lens,
-                    show_corridors,
-                    show_chokepoints,
+                    overlays,
+                    overlay_panel_open,
                     body_drawer_open,
                     radar,
                     &mut actions,
@@ -103,8 +108,8 @@ fn draw_clock_cluster(ui: &mut Ui, clock: SimClock, actions: &mut TopBarActions)
 fn draw_map_cluster(
     ui: &mut Ui,
     lens: TelemetryLens,
-    show_corridors: bool,
-    show_chokepoints: bool,
+    overlays: &OverlayState,
+    overlay_panel_open: bool,
     body_drawer_open: bool,
     radar: Option<&RadarHudView<'_>>,
     actions: &mut TopBarActions,
@@ -118,11 +123,21 @@ fn draw_map_cluster(
             actions.set_lens = Some(btn_lens);
         }
     }
-    if mono_chip(ui, "CORR", show_corridors) {
-        actions.toggle_corridors = true;
+    ui.separator();
+    if mono_chip(ui, "TERM", overlays.show_terminator) {
+        actions.toggle_terminator = true;
     }
-    if mono_chip(ui, "CHOKE", show_chokepoints) {
+    if mono_chip(ui, "FLOW", overlays.show_logistics) {
+        actions.toggle_logistics = true;
+    }
+    if mono_chip(ui, "PWR", overlays.show_power) {
+        actions.toggle_power = true;
+    }
+    if mono_chip(ui, "CHOKE", overlays.show_chokepoints) {
         actions.toggle_chokepoints = true;
+    }
+    if mono_chip(ui, "FILTERS", overlay_panel_open) {
+        actions.toggle_overlay_panel = true;
     }
     let radar_active = radar.is_some_and(|r| r.radar.active);
     if mono_chip(ui, "RADAR", radar_active) {

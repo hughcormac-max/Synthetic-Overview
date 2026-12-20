@@ -27,8 +27,8 @@ use crate::types::SimError;
 pub use astar::{route_corridor_astar, route_corridor_astar_on_graph};
 pub use chokepoint::set_chokepoint_status;
 pub use types::{
-    ChokepointEventSummary, LogisticsSolverConfig, LogisticsStepSummary, ModeTransportSpec,
-    RoutedPath,
+    ChokepointEventSummary, CorridorFlowRecord, FeederFlowRecord, LogisticsSolverConfig,
+    LogisticsStepSummary, LogisticsStepTelemetry, ModeTransportSpec, RoutedPath,
 };
 
 /// Rebuilds the sparse reverse-lookup `node_to_routes` index deterministically from all corridors.
@@ -68,14 +68,18 @@ pub fn step_daily_logistics(world: &mut World) -> Result<LogisticsStepSummary, S
     let mut scratch = world
         .remove_resource::<LogisticsSolverScratch>()
         .unwrap_or_default();
+    let mut telemetry = world
+        .remove_resource::<LogisticsStepTelemetry>()
+        .unwrap_or_default();
 
-    let result = run_daily_step(world, &mut config, &mut graph, &mut scratch);
+    let result = run_daily_step(world, &mut config, &mut graph, &mut scratch, &mut telemetry);
 
     world.insert_resource(config);
     if had_graph {
         world.insert_resource(graph);
     }
     world.insert_resource(scratch);
+    world.insert_resource(telemetry);
     result
 }
 
@@ -84,9 +88,13 @@ fn run_daily_step(
     config: &mut LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
+    telemetry: &mut LogisticsStepTelemetry,
 ) -> Result<LogisticsStepSummary, SimError> {
     config.validate()?;
     let day = config.current_day;
+    telemetry.day = day;
+    telemetry.feeder_flows.clear();
+    telemetry.corridor_daily_flows.clear();
     let mut summary = LogisticsStepSummary {
         day,
         ..Default::default()
@@ -97,7 +105,7 @@ fn run_daily_step(
     run_pass1_arrivals(day, config, graph, scratch);
     ensure_initialized_potentials(config, scratch);
     run_pass2_desired_flows(config, graph, scratch, &mut summary);
-    run_pass3_normalize_and_commit(day, config, graph, scratch);
+    run_pass3_normalize_and_commit(day, config, graph, scratch, telemetry);
     scratch.summary_acc.finalize(&mut summary);
     writeback_world(world, config, scratch);
 

@@ -53,6 +53,7 @@ pub struct StepSidecar {
     pub radar_center_node: Option<u32>,
     pub occluders: usize,
     pub points: usize,
+    pub dashes: usize,
     pub icons: usize,
     pub egui_shape_count: usize,
     pub wgpu_errors: Vec<String>,
@@ -307,6 +308,7 @@ fn evaluate_final_frame(
             viewport_px,
             wgpu_errors: &final_out.wgpu_errors,
             draw_points: final_out.draw_counts.points,
+            draw_dashes: final_out.draw_counts.dashes,
             draw_icons: final_out.draw_counts.icons,
             pixel_stats,
             image: &img,
@@ -384,12 +386,7 @@ fn apply_state_patch(
     if let Some(lens) = patch.lens {
         app.hud.lens = lens.into();
     }
-    if let Some(v) = patch.show_corridors {
-        app.hud.show_corridors = v;
-    }
-    if let Some(v) = patch.show_chokepoints {
-        app.hud.show_chokepoints = v;
-    }
+    apply_overlay_patch(app, patch)?;
     if let Some(v) = patch.body_list_open {
         app.hud.ui.body_drawer_open = v;
     }
@@ -416,6 +413,68 @@ fn apply_state_patch(
         apply_radar_patch(app, radar_patch, viewport_px)?;
     }
     app.sync_ui_telemetry();
+    Ok(())
+}
+
+fn apply_overlay_patch(app: &mut ClientApp, patch: &StatePatch) -> Result<(), String> {
+    if let Some(v) = patch.show_corridors {
+        app.hud.overlays.show_logistics = v;
+    }
+    if let Some(v) = patch.show_logistics {
+        app.hud.overlays.show_logistics = v;
+    }
+    if let Some(v) = patch.show_terminator {
+        app.hud.overlays.show_terminator = v;
+    }
+    if let Some(v) = patch.show_power {
+        app.hud.overlays.show_power = v;
+    }
+    if let Some(v) = patch.show_chokepoints {
+        app.hud.overlays.show_chokepoints = v;
+    }
+    if let Some(is_spot) = patch.potential_spot {
+        app.hud.overlays.potential_metric = if is_spot {
+            client_wgpu::overlay_state::PotentialMetric::Spot
+        } else {
+            client_wgpu::overlay_state::PotentialMetric::Pipeline
+        };
+    }
+    if let Some(v) = patch.combine_resources {
+        app.hud.overlays.combine_resources = v;
+    }
+    if let Some(ref cats) = patch.resource_categories {
+        app.hud.overlays.set_all_resources(false);
+        for name in cats {
+            if let Some(cat) = parse_resource_category(name) {
+                app.hud.overlays.resource_enabled[cat.index()] = true;
+            } else {
+                return Err(format!("unknown resource category '{name}'"));
+            }
+        }
+    }
+    if let Some(ref tier) = patch.tier_filter {
+        app.hud.overlays.tier_filter = match tier.trim().to_ascii_lowercase().as_str() {
+            "all" => client_wgpu::overlay_state::TierFilter::All,
+            "t1" => client_wgpu::overlay_state::TierFilter::T1,
+            "t2" => client_wgpu::overlay_state::TierFilter::T2,
+            "t3" => client_wgpu::overlay_state::TierFilter::T3,
+            "t4" => client_wgpu::overlay_state::TierFilter::T4,
+            other => return Err(format!("unknown tier_filter '{other}'")),
+        };
+    }
+    if let Some(ref chain) = patch.chain_isolation {
+        app.hud.overlays.chain_isolation = match chain.trim().to_ascii_lowercase().as_str() {
+            "off" => client_wgpu::overlay_state::ChainIsolationMode::Off,
+            "1hop" | "1-hop" | "onehop" => client_wgpu::overlay_state::ChainIsolationMode::OneHop,
+            "full" | "fullchain" | "full-chain" => {
+                client_wgpu::overlay_state::ChainIsolationMode::FullChain
+            }
+            other => return Err(format!("unknown chain_isolation '{other}'")),
+        };
+    }
+    if let Some(v) = patch.overlay_panel_open {
+        app.hud.overlay_panel_open = v;
+    }
     Ok(())
 }
 
@@ -463,6 +522,26 @@ fn apply_window_patch(app: &mut ClientApp, patch: &StatePatch) -> Result<(), Str
         app.hud.ui.window_mgr.reset_layout();
     }
     Ok(())
+}
+
+fn parse_resource_category(name: &str) -> Option<sim_core::ResourceCategory> {
+    use sim_core::ResourceCategory as Rc;
+    match name.trim().to_ascii_lowercase().as_str() {
+        "volatiles" | "vol" => Some(Rc::Volatiles),
+        "ore" => Some(Rc::Ore),
+        "crop" => Some(Rc::Crop),
+        "livestock" | "live" => Some(Rc::Livestock),
+        "synthetics" | "syn" => Some(Rc::Synthetics),
+        "metal" | "metl" => Some(Rc::Metal),
+        "fuel" => Some(Rc::Fuel),
+        "food" => Some(Rc::Food),
+        "aid" => Some(Rc::Aid),
+        "components" | "comp" => Some(Rc::Components),
+        "structures" | "strc" => Some(Rc::Structures),
+        "electronics" | "elec" => Some(Rc::Electronics),
+        "goods" | "good" => Some(Rc::Goods),
+        _ => None,
+    }
 }
 
 fn select_frictional_suborg(app: &mut ClientApp) {
@@ -589,6 +668,7 @@ fn build_sidecar(
     let DrawCounts {
         occluders,
         points,
+        dashes,
         icons,
     } = out.draw_counts;
     StepSidecar {
@@ -606,8 +686,8 @@ fn build_sidecar(
         camera_pitch_deg: app.camera.pitch_rad.to_degrees(),
         camera_distance_km: app.camera.distance_km,
         lens: format!("{:?}", app.hud.lens),
-        show_corridors: app.hud.show_corridors,
-        show_chokepoints: app.hud.show_chokepoints,
+        show_corridors: app.hud.overlays.show_logistics,
+        show_chokepoints: app.hud.overlays.show_chokepoints,
         org_panel_open: app.hud.is_window_open(UiWindowKind::Org),
         selected: app.hud.selected.map(|s| format!("{s:?}")),
         hovered: app.hud.hovered.map(|h| format!("{h:?}")),
@@ -616,6 +696,7 @@ fn build_sidecar(
         radar_center_node: app.radar.center_node,
         occluders,
         points,
+        dashes,
         icons,
         egui_shape_count: out.egui_shape_count,
         wgpu_errors: out.wgpu_errors.clone(),

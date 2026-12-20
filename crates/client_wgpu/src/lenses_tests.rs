@@ -1,21 +1,21 @@
+use glam::DVec3;
 use sim_core::{OrganisationId, TelemetryLens};
 
 use crate::lenses::{
-    SolarPowerColorInput, UNCLAIMED_LAND_RGB, UNCLAIMED_OCEAN_RGB, next_lens,
-    solar_power_grid_color, sovereignty_pop_color,
+    BodySolarFrame, DARK_LAND_RGB, DARK_OCEAN_RGB, POTENTIAL_AMBER_RGB, POTENTIAL_BALANCED_RGB,
+    POTENTIAL_INACTIVE_RGB, POTENTIAL_RUST_RGB, apply_geo_overlay_dim,
+    apply_terminator_overlay, next_lens, potential_ratio_color, sovereignty_pop_color,
 };
 
 #[test]
-fn next_lens_cycles_all_four_variants() {
-    let l0 = TelemetryLens::BoneWhite;
+fn next_lens_cycles_all_three_base_modes() {
+    let l0 = TelemetryLens::Geography;
     let l1 = next_lens(l0);
     let l2 = next_lens(l1);
     let l3 = next_lens(l2);
-    let l4 = next_lens(l3);
-    assert_eq!(l1, TelemetryLens::Geography);
-    assert_eq!(l2, TelemetryLens::SovereigntyPop);
-    assert_eq!(l3, TelemetryLens::SolarPowerGrid);
-    assert_eq!(l4, TelemetryLens::BoneWhite);
+    assert_eq!(l1, TelemetryLens::Potential);
+    assert_eq!(l2, TelemetryLens::DarkNeutral);
+    assert_eq!(l3, TelemetryLens::Geography);
 }
 
 #[test]
@@ -33,52 +33,44 @@ fn sovereignty_pop_brightens_monotonically_with_population() {
     let ocean = sovereignty_pop_color(None, 0, true);
     let land = sovereignty_pop_color(None, 0, false);
     for i in 0..3 {
-        assert!((ocean[i] - UNCLAIMED_OCEAN_RGB[i]).abs() < 1.0e-6);
-        assert!((land[i] - UNCLAIMED_LAND_RGB[i]).abs() < 1.0e-6);
+        assert!((ocean[i] - DARK_OCEAN_RGB[i]).abs() < 1.0e-6);
+        assert!((land[i] - DARK_LAND_RGB[i]).abs() < 1.0e-6);
     }
     assert!(lum(ocean) < lum(land));
 }
 
 #[test]
-fn solar_power_grid_distinguishes_night_day_and_health_bands() {
-    let dark = solar_power_grid_color(SolarPowerColorInput {
-        solar_irradiance_w_m2: 0.0,
-        cos_zenith: -0.6,
-        power_gen_gw: 0.0,
-        power_load_gw: 0.0,
-        power_fulfillment: 1.0,
-    });
-    let noon = solar_power_grid_color(SolarPowerColorInput {
-        solar_irradiance_w_m2: 1_361.0,
-        cos_zenith: 1.0,
-        power_gen_gw: 0.0,
-        power_load_gw: 0.0,
-        power_fulfillment: 1.0,
-    });
-    let night_healthy = solar_power_grid_color(SolarPowerColorInput {
-        solar_irradiance_w_m2: 0.0,
-        cos_zenith: -0.6,
-        power_gen_gw: 1.0,
-        power_load_gw: 1.0,
-        power_fulfillment: 0.99,
-    });
-    let night_brownout = solar_power_grid_color(SolarPowerColorInput {
-        solar_irradiance_w_m2: 0.0,
-        cos_zenith: -0.6,
-        power_gen_gw: 0.7,
-        power_load_gw: 1.0,
-        power_fulfillment: 0.72,
-    });
-    let night_shed = solar_power_grid_color(SolarPowerColorInput {
-        solar_irradiance_w_m2: 0.0,
-        cos_zenith: -0.6,
-        power_gen_gw: 0.2,
-        power_load_gw: 1.0,
-        power_fulfillment: 0.25,
-    });
+fn potential_ratio_palette_maps_surplus_balanced_and_deficit() {
+    let inactive = potential_ratio_color(None);
+    let surplus = potential_ratio_color(Some(0.45));
+    let balanced = potential_ratio_color(Some(1.0));
+    let deficit = potential_ratio_color(Some(1.65));
+    let severe = potential_ratio_color(Some(3.0));
 
-    assert!(noon[0] > dark[0] + 0.5);
-    assert!(night_healthy[0] > dark[0] + 0.5);
-    assert!(night_brownout[0] > night_brownout[2] + 0.35);
-    assert!(night_shed[0] > night_shed[1] + 0.25);
+    let rgb_eq = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1.0e-6);
+    assert!(rgb_eq(inactive, POTENTIAL_INACTIVE_RGB));
+    assert!(rgb_eq(balanced, POTENTIAL_BALANCED_RGB));
+    assert!(surplus[2] > surplus[0] + 0.25, "surplus should read cool blue/teal");
+    assert!(rgb_eq(deficit, POTENTIAL_AMBER_RGB));
+    assert!(rgb_eq(severe, POTENTIAL_RUST_RGB));
+    assert!(severe[0] > severe[1] + 0.35, "severe deficit should read rust-red");
+}
+
+#[test]
+fn terminator_overlay_composes_over_any_base_mode_and_geo_dim_reduces_luminance() {
+    let solar = BodySolarFrame {
+        sun_local_dir: DVec3::X,
+        r_au: 1.0,
+        eclipse_factor: 1.0,
+        is_star: false,
+    };
+    let day = apply_terminator_overlay([0.8, 0.7, 0.6], DVec3::X, &solar, 1.0);
+    let night = apply_terminator_overlay([0.8, 0.7, 0.6], -DVec3::X, &solar, 1.0);
+    assert!(day[0] > night[0] * 2.5);
+    assert!(day[1] > night[1] * 2.5);
+
+    let geo = [0.6, 0.7, 0.5];
+    let dimmed = apply_geo_overlay_dim(geo);
+    assert!(dimmed[0] < geo[0] && dimmed[1] < geo[1] && dimmed[2] < geo[2]);
+    assert!(dimmed[0] > geo[0] * 0.5);
 }

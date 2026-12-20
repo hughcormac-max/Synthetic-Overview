@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use glam::{DQuat, DVec3, Vec2};
+use glam::{DQuat, DVec3, Vec2, Vec3};
 use sim_core::{
     AstroNode, AstroNodeId, BodyKind, HOURLY_TICK_SEC, OrganisationId, SimClock, SimError,
     SurfaceNodeId, body_orientation,
@@ -28,6 +28,7 @@ pub struct BodyCache {
     pub node: AstroNode,
     pub unit_positions: Vec<DVec3>,
     pub lod_unit_positions: Vec<DVec3>,
+    pub lod_unit_positions_f32: Vec<Vec3>,
     pub lod_node_indices: Vec<u32>,
     pub lod_geo_rgb: Vec<[f32; 3]>,
     pub spatial_grid: BodySpatialGrid,
@@ -57,6 +58,8 @@ pub struct SceneState {
     on_demand: OnDemandDetailCache,
     utility_sync_epoch: u64,
     daily_sync_epoch: u64,
+    utility_generation: u64,
+    logistics_generation: u64,
 }
 
 impl Default for SceneState {
@@ -96,6 +99,8 @@ impl SceneState {
             on_demand: OnDemandDetailCache::default(),
             utility_sync_epoch: 0,
             daily_sync_epoch: 0,
+            utility_generation: 0,
+            logistics_generation: 0,
         };
         state.sync_snapshots_from_world();
         state.sync_utility_telemetry_if_needed();
@@ -144,13 +149,22 @@ impl SceneState {
         self.world.clock()
     }
 
-    #[cfg(test)]
     pub fn utility_step_epoch(&self) -> u64 {
         self.world.utility_step_epoch()
     }
 
     pub fn daily_step_epoch(&self) -> u64 {
         self.world.daily_step_epoch()
+    }
+
+    /// Monotonic counter bumped whenever Earth utility telemetry is refreshed.
+    pub fn utility_generation(&self) -> u64 {
+        self.utility_generation
+    }
+
+    /// Monotonic counter bumped whenever Earth logistics/potential/recipe telemetry is refreshed.
+    pub fn logistics_generation(&self) -> u64 {
+        self.logistics_generation
     }
 
     #[cfg(test)]
@@ -296,11 +310,12 @@ impl SceneState {
         if epoch == self.utility_sync_epoch {
             return;
         }
-        if self
-            .world
-            .read_earth_utility_snapshots(&mut self.earth_telemetry.utility_snapshots)
-        {
+        if self.world.read_earth_utility_snapshots(
+            &mut self.earth_telemetry.utility_snapshots,
+            &mut self.earth_telemetry.power,
+        ) {
             self.utility_sync_epoch = epoch;
+            self.utility_generation = self.utility_generation.wrapping_add(1);
         }
     }
 
@@ -314,12 +329,20 @@ impl SceneState {
         self.daily_sync_epoch = epoch;
     }
 
-    /// Refreshes Earth's Layer 2 logistics overlay and per-node stockpile snapshots from ECS.
+    /// Refreshes Earth's Layer 2 logistics overlay, daily flows, potentials, and recipe caches.
     pub fn sync_logistics_telemetry(&mut self) {
+        let snap_ctx = self.id_to_index.get(&sim_data::EARTH_ID).map(|&idx| {
+            let b = &self.bodies[idx];
+            (b.unit_positions.as_slice(), &b.spatial_grid, b.node.radius_km)
+        });
         self.world.read_earth_logistics_snapshots(
+            snap_ctx,
             &mut self.earth_telemetry.logistics,
             &mut self.earth_telemetry.node_logistics,
+            &mut self.earth_telemetry.potentials,
+            &mut self.earth_telemetry.recipes,
         );
+        self.logistics_generation = self.logistics_generation.wrapping_add(1);
     }
 
     /// Refreshes Earth's per-node `CohortGrid` snapshots, `Organisation` caches, and summaries.

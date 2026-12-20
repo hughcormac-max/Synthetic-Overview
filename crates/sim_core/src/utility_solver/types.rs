@@ -105,6 +105,7 @@ pub(super) struct NodeWork {
     pub power_gen_gw: f64,
     pub power_demand_gw: f64,
     pub power_served_gw: f64,
+    pub power_charge_gw: f64,
     pub storage_gwh: f64,
     pub storage_cap_gwh: f64,
     pub compute_gen: f64,
@@ -178,4 +179,6 @@ pub(super) struct GridBuild {
     pub active_nodes: u32,
     pub stack_start: usize,
     pub stack_len: usize,
+    pub edge_start: usize,
+    pub edge_len: usize,
 }

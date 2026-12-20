@@ -92,15 +92,17 @@ fn make_body_cache(body_id: AstroNodeId, node_count: u32) -> BodyCache {
     let unit_positions = generate_fibonacci_lattice(node_count);
     let lod_order = compute_progressive_lod_order(&unit_positions);
     let spatial_grid = BodySpatialGrid::from_lod_order(&unit_positions, &lod_order);
-    let lod_unit_positions = lod_order
+    let lod_unit_positions: Vec<DVec3> = lod_order
         .iter()
         .map(|&idx| unit_positions[idx as usize])
         .collect();
+    let lod_unit_positions_f32 = lod_unit_positions.iter().map(|u| u.as_vec3()).collect();
     let lod_geo_rgb = vec![[1.0, 1.0, 1.0]; lod_order.len()];
     BodyCache {
         node: node_sized,
         unit_positions,
         lod_unit_positions,
+        lod_unit_positions_f32,
         lod_node_indices: lod_order,
         lod_geo_rgb,
         spatial_grid,

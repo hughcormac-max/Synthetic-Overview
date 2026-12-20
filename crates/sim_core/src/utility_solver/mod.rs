@@ -9,6 +9,7 @@ mod dsu;
 mod power;
 mod power_dispatch;
 mod power_eval;
+mod power_flow;
 mod power_grid;
 mod scratch;
 pub mod solar;
@@ -143,7 +144,12 @@ fn run_hourly_solve(
     body_ids.sort_unstable();
 
     let power_out = solve_power_pass(
-        &body_ids, config, &graph.power_corridors, scratch, &mut telemetry.grids,
+        &body_ids,
+        config,
+        &graph.power_corridors,
+        scratch,
+        &mut telemetry.grids,
+        &mut telemetry.power_corridor_flows,
     )?;
     let _ = power_out.fuel_burned_kt;
     let compute_telem = solve_compute_pass(&body_ids, config, &graph.comms_corridors, scratch)?;

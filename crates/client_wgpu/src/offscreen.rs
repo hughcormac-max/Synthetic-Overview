@@ -49,6 +49,7 @@ pub struct AdapterTelemetry {
 pub struct DrawCounts {
     pub occluders: usize,
     pub points: usize,
+    pub dashes: usize,
     pub icons: usize,
 }
 
@@ -312,6 +313,7 @@ impl OffscreenSession {
             draw_counts: DrawCounts {
                 occluders: draw_lists.occluders.len(),
                 points: draw_lists.points.len(),
+                dashes: draw_lists.dashes.len(),
                 icons: draw_lists.icons.len(),
             },
         })

@@ -40,6 +40,7 @@ fn sample_unit_positions() -> Vec<DVec3> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn corridor_dot_chains_filter_modes_orient_normals_and_lift_air_cargo_arcs() {
     let units = sample_unit_positions();
     let center = DVec3::ZERO;
@@ -60,18 +61,24 @@ fn corridor_dot_chains_filter_modes_orient_normals_and_lift_air_cargo_arcs() {
             CachedCorridor {
                 id: CorridorId(1),
                 mode: TransportMode::LocalFeeder,
+                origin_node: 0,
+                dest_node: 1,
                 path_nodes: vec![0, 1],
                 distance_km: 500.0,
                 delay_days: 1,
                 in_transit_kt: 0.0,
+                flows: Vec::new(),
             },
             CachedCorridor {
                 id: CorridorId(2),
                 mode: TransportMode::Rail,
+                origin_node: 0,
+                dest_node: 2,
                 path_nodes: vec![0, 1, 2],
                 distance_km: 3_300.0,
                 delay_days: 2,
                 in_transit_kt: 40.0,
+                flows: Vec::new(),
             },
         ],
         ..Default::default()
@@ -112,10 +119,13 @@ fn corridor_dot_chains_filter_modes_orient_normals_and_lift_air_cargo_arcs() {
         corridors: vec![CachedCorridor {
             id: CorridorId(3),
             mode: TransportMode::AirCargo,
+            origin_node: 0,
+            dest_node: 2,
             path_nodes: vec![0, 2],
             distance_km: 3_300.0,
             delay_days: 1,
             in_transit_kt: 12.0,
+            flows: Vec::new(),
         }],
         ..Default::default()
     };
@@ -161,6 +171,7 @@ fn chokepoint_status_colors_hemisphere_culling_and_stalled_cargo_icons() {
     let units = sample_unit_positions();
     let overlay = LogisticsOverlayCache {
         corridors: Vec::new(),
+        feeder_flows: Vec::new(),
         chokepoints: vec![
             CachedChokepoint {
                 id: ChokepointId(1),
@@ -330,25 +341,25 @@ fn node_inspector_formats_stockpiles_potentials_corridors_chokepoints_and_stalle
 #[test]
 fn corr_and_choke_toggles_gate_overlay_state_and_draw_lists() {
     let mut hud = HudState::new(EARTH_ID);
-    assert!(hud.show_corridors);
-    assert!(hud.show_chokepoints);
+    assert!(hud.overlays.show_logistics);
+    assert!(hud.overlays.show_chokepoints);
 
     let actions = HudActions {
-        toggle_corridors: true,
+        toggle_logistics: true,
         toggle_chokepoints: false,
         ..HudActions::default()
     };
-    hud.apply_overlay_toggles(actions.toggle_corridors, actions.toggle_chokepoints);
-    assert!(!hud.show_corridors);
-    assert!(hud.show_chokepoints);
+    hud.apply_overlay_toggles(actions.toggle_logistics, actions.toggle_chokepoints);
+    assert!(!hud.overlays.show_logistics);
+    assert!(hud.overlays.show_chokepoints);
 
     hud.apply_overlay_toggles(false, true);
-    assert!(!hud.show_corridors);
-    assert!(!hud.show_chokepoints);
+    assert!(!hud.overlays.show_logistics);
+    assert!(!hud.overlays.show_chokepoints);
 
     hud.apply_overlay_toggles(true, true);
-    assert!(hud.show_corridors);
-    assert!(hud.show_chokepoints);
+    assert!(hud.overlays.show_logistics);
+    assert!(hud.overlays.show_chokepoints);
 
     let mut scene = SceneState::new();
     let earth_idx = scene.index_of(EARTH_ID).expect("earth exists");
@@ -374,11 +385,15 @@ fn corr_and_choke_toggles_gate_overlay_state_and_draw_lists() {
         corridors: vec![CachedCorridor {
             id: CorridorId(1),
             mode: TransportMode::Maritime,
+            origin_node: front_node,
+            dest_node: neighbor_node,
             path_nodes: vec![front_node, neighbor_node],
             distance_km: 500.0,
             delay_days: 1,
             in_transit_kt: 10.0,
+            flows: Vec::new(),
         }],
+        feeder_flows: Vec::new(),
         chokepoints: vec![CachedChokepoint {
             id: ChokepointId(1),
             slug: "test_strait".to_owned(),
@@ -402,7 +417,7 @@ fn corr_and_choke_toggles_gate_overlay_state_and_draw_lists() {
         &scene,
         &cam,
         viewport,
-        TelemetryLens::BoneWhite,
+        TelemetryLens::Geography,
         OverlayVisibility { show_corridors: true, show_chokepoints: true },
         None,
         None,
@@ -411,7 +426,7 @@ fn corr_and_choke_toggles_gate_overlay_state_and_draw_lists() {
         &scene,
         &cam,
         viewport,
-        TelemetryLens::BoneWhite,
+        TelemetryLens::Geography,
         OverlayVisibility { show_corridors: false, show_chokepoints: false },
         None,
         None,

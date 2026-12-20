@@ -12,7 +12,7 @@ use crate::resources::{
     RESOURCE_CATEGORY_COUNT, ResourceCategory,
 };
 use crate::types::{
-    AstroNodeId, ChokepointId, OrganisationId, SimError, SurfaceNodeId, TrialStage,
+    AstroNodeId, ChokepointId, CorridorId, OrganisationId, SimError, SurfaceNodeId, TrialStage,
 };
 
 /// Per-mode physical transport speed, capacity, fuel burn, loss, and freight cost parameters.
@@ -208,6 +208,33 @@ pub struct LogisticsStepSummary {
     pub maritime_kt: f64,
     pub air_cargo_kt: f64,
     pub active_corridors: u32,
+}
+
+/// Directed daily `LocalFeeder` transfer committed by `step_daily_logistics`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FeederFlowRecord {
+    pub origin: SurfaceNodeId,
+    pub destination: SurfaceNodeId,
+    pub commodity: CommodityId,
+    pub mass_kt: f64,
+}
+
+/// Directed daily Layer 2 corridor dispatch committed by `step_daily_logistics`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CorridorFlowRecord {
+    pub corridor_id: CorridorId,
+    pub origin: SurfaceNodeId,
+    pub destination: SurfaceNodeId,
+    pub commodity: CommodityId,
+    pub mass_kt: f64,
+}
+
+/// Persistent ECS resource recording per-step committed feeder and corridor flows.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct LogisticsStepTelemetry {
+    pub day: u64,
+    pub feeder_flows: Vec<FeederFlowRecord>,
+    pub corridor_daily_flows: Vec<CorridorFlowRecord>,
 }
 
 const fn default_p_base() -> [[f64; COMMODITY_TIER_COUNT]; RESOURCE_CATEGORY_COUNT] {

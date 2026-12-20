@@ -136,18 +136,16 @@ impl TryFrom<u8> for SurfaceDomain {
     }
 }
 
-/// Active surface-node visualization lens.
+/// Active base surface-node visualization mode (composable with independent overlays).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TelemetryLens {
-    /// Uniform bone-white telemetry neutral coloring across all bodies.
+    /// Natural surface albedo RGB coloring per `SurfaceNode` (default).
     #[default]
-    BoneWhite,
-    /// Natural surface albedo RGB coloring per `SurfaceNode`.
     Geography,
-    /// Sovereign political jurisdiction modulated by local population density.
-    SovereigntyPop,
-    /// Live solar terminator, irradiance, and connected power grid health.
-    SolarPowerGrid,
+    /// Scarcity demand-gradient potential (`P_pipeline` or `P_spot`) pressure surface.
+    Potential,
+    /// Uniform dim neutral slate surface (~0.20) for high-contrast vector overlay reading.
+    DarkNeutral,
 }
 
 /// Explicit domain error type for `sim_core`.

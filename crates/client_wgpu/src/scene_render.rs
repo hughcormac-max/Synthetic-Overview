@@ -1,12 +1,24 @@
-use glam::{DVec3, Vec2};
+use std::f64::consts::PI;
+
+use glam::{DVec3, Mat3, Vec2};
 use sim_core::{BodyKind, SurfaceNodeId, TelemetryLens};
 use sim_data::EARTH_ID;
 
 use crate::camera::RteCamera;
 pub use crate::corridors::OverlayVisibility;
-use crate::corridors::append_earth_logistics_overlays_radar;
+use crate::corridors::{
+    append_earth_chokepoint_and_stalled_icons_radar, append_earth_overlay_context_radar,
+    project_precomputed_idle_dots_radar,
+};
+use crate::flow_chain::{ChainIsolationMask, compute_chain_isolation_mask};
+use crate::flow_dashes::{append_earth_flow_dashes_radar, project_precomputed_dashes_radar};
 pub use crate::lenses::BONE_WHITE_RGB;
-use crate::lenses::{BodySolarFrame, evaluate_node_lens_color};
+use crate::lenses::{
+    BodySolarFrame, apply_power_grid_node_accent, apply_terminator_overlay,
+    evaluate_composed_node_color,
+};
+use crate::overlay_render_cache::OverlayRenderCache;
+use crate::overlay_state::OverlayState;
 use crate::picking::PickTarget;
 use crate::radar::RadarViewState;
 use crate::radar_render::{RadarRenderContext, append_radar_range_rings};
@@ -19,10 +31,52 @@ use crate::renderer::{
 };
 use crate::scene::{BodyCache, BodySnapshot, SceneState};
 
-/// Canonical screen-space diameter in pixels for planetary/stellar `SurfaceNode` dots.
+/// Minimum screen-space diameter in pixels for planetary/stellar `SurfaceNode` dots.
 pub const SURFACE_NODE_DOT_SIZE_PX: f32 = 2.0;
 
-/// Builds per-frame GPU draw lists for Passes 1, 2, and 3 from the live `SceneState`.
+/// Maximum screen-space diameter in pixels when zoomed tightly to a body's surface.
+pub const SURFACE_NODE_MAX_DOT_SIZE_PX: f32 = 7.5;
+
+const DOT_RAMP_START_SPACING_PX: f64 = 7.5;
+const DOT_RAMP_SLOPE: f64 = 0.28;
+const DOT_SPACING_CAP_FRACTION: f64 = 0.45;
+const ISOLATION_NODE_DIM_MULT: f32 = 0.30;
+const NODE_HORIZON_CULL_MARGIN: f64 = 0.025;
+
+/// Computes zoom-responsive `SurfaceNode` dot diameter (px), preserving crisp dark gaps.
+pub fn compute_surface_dot_size_px(
+    radius_km: f64,
+    distance_km: f64,
+    viewport_height_px: f32,
+    fov_y_rad: f32,
+    visible_lod_count: u32,
+    radar_morph: f64,
+) -> f32 {
+    if radius_km <= 0.0
+        || distance_km <= 0.0
+        || viewport_height_px <= 0.0
+        || visible_lod_count == 0
+    {
+        return SURFACE_NODE_DOT_SIZE_PX;
+    }
+    let half_tan = f64::from((fov_y_rad * 0.5).tan()).max(1.0e-6);
+    let r_px = (radius_km / distance_km) * (f64::from(viewport_height_px) / (2.0 * half_tan));
+    let k = f64::from(visible_lod_count.max(1));
+    // 3D hemisphere sees ~2*PI*r_px^2 area; full AEQD disc sees PI*(PI*R)^2 ~= PI^3*r_px^2.
+    let area_3d = 2.0 * PI * r_px * r_px;
+    let area_radar = PI * PI * PI * r_px * r_px;
+    let effective_area = area_3d + (area_radar - area_3d) * radar_morph.clamp(0.0, 1.0);
+    let node_spacing_px = (effective_area / k).sqrt();
+    if node_spacing_px <= DOT_RAMP_START_SPACING_PX {
+        return SURFACE_NODE_DOT_SIZE_PX;
+    }
+    let ramp = f64::from(SURFACE_NODE_DOT_SIZE_PX)
+        + (node_spacing_px - DOT_RAMP_START_SPACING_PX) * DOT_RAMP_SLOPE;
+    let cap = (node_spacing_px * DOT_SPACING_CAP_FRACTION).min(f64::from(SURFACE_NODE_MAX_DOT_SIZE_PX));
+    ramp.min(cap).max(f64::from(SURFACE_NODE_DOT_SIZE_PX)) as f32
+}
+
+/// Builds per-frame GPU draw lists for Passes 1-4 from the live `SceneState`.
 #[cfg(test)]
 pub fn build_draw_lists(
     scene: &SceneState,
@@ -33,7 +87,12 @@ pub fn build_draw_lists(
     hovered: Option<PickTarget>,
     selected: Option<PickTarget>,
 ) -> FrameDrawLists {
-    build_draw_lists_with_radar(scene, camera, viewport_px, lens, overlays, hovered, selected, None)
+    let state = OverlayState {
+        show_logistics: overlays.show_corridors,
+        show_chokepoints: overlays.show_chokepoints,
+        ..OverlayState::default()
+    };
+    build_draw_lists_with_radar(scene, camera, viewport_px, lens, &state, hovered, selected, None)
 }
 
 /// Builds per-frame GPU draw lists, blending onto the AEQD radar plane when `radar` is engaged.
@@ -43,11 +102,37 @@ pub fn build_draw_lists_with_radar(
     camera: &RteCamera,
     viewport_px: Vec2,
     lens: TelemetryLens,
-    overlays: OverlayVisibility,
+    overlays: &OverlayState,
     hovered: Option<PickTarget>,
     selected: Option<PickTarget>,
     radar: Option<&RadarViewState>,
 ) -> FrameDrawLists {
+    let mut lists = FrameDrawLists::default();
+    fill_draw_lists_with_radar_cached(
+        &mut lists, None, scene, camera, viewport_px, lens, overlays, hovered, selected, radar,
+    );
+    lists
+}
+
+/// Fills reusable `FrameDrawLists`, optionally leveraging a dirty-keyed `OverlayRenderCache`.
+#[allow(clippy::too_many_arguments)]
+pub fn fill_draw_lists_with_radar_cached(
+    lists: &mut FrameDrawLists,
+    cache: Option<&mut OverlayRenderCache>,
+    scene: &SceneState,
+    camera: &RteCamera,
+    viewport_px: Vec2,
+    lens: TelemetryLens,
+    overlays: &OverlayState,
+    hovered: Option<PickTarget>,
+    selected: Option<PickTarget>,
+    radar: Option<&RadarViewState>,
+) {
+    lists.occluders.clear();
+    lists.points.clear();
+    lists.dashes.clear();
+    lists.icons.clear();
+
     let eye_km = camera.eye_pos_km();
     let focus_radius = scene
         .body_pos_and_radius(camera.focus_body)
@@ -62,15 +147,12 @@ pub fn build_draw_lists_with_radar(
     let fully_unwrapped = radar_ctx.is_some_and(|ctx| ctx.radar.is_fully_unwrapped());
     let fade_out = radar_ctx.map_or(1.0, |ctx| (1.0 - ctx.morph).clamp(0.0, 1.0) as f32);
 
-    let mut lists = FrameDrawLists {
-        camera_uniform: CameraUniform {
-            view_proj: camera
-                .view_proj_rte(viewport_px, focus_radius)
-                .to_cols_array_2d(),
-            viewport_px: viewport_px.to_array(),
-            _pad: [0.0; 2],
-        },
-        ..FrameDrawLists::default()
+    lists.camera_uniform = CameraUniform {
+        view_proj: camera
+            .view_proj_rte(viewport_px, focus_radius)
+            .to_cols_array_2d(),
+        viewport_px: viewport_px.to_array(),
+        _pad: [0.0; 2],
     };
 
     if !fully_unwrapped {
@@ -86,12 +168,36 @@ pub fn build_draw_lists_with_radar(
         }
     }
 
+    let selected_earth_node = match selected {
+        Some(PickTarget::SurfaceNode(SurfaceNodeId { body_id, node_index }))
+            if body_id == EARTH_ID =>
+        {
+            Some(node_index)
+        }
+        _ => None,
+    };
+    let owned_isolation;
+    let (isolation, cached_view): (&ChainIsolationMask, Option<&OverlayRenderCache>) =
+        if let Some(c) = cache {
+            c.ensure_synced(scene, lens, overlays, selected_earth_node);
+            (&c.chain_mask, Some(&*c))
+        } else {
+            owned_isolation = compute_chain_isolation_mask(
+                selected_earth_node,
+                overlays,
+                &scene.earth_telemetry.logistics,
+                &scene.earth_telemetry.power,
+                &scene.earth_telemetry.recipes,
+            );
+            (&owned_isolation, None)
+        };
+
     let half_tan = f64::from((camera.fov_y_rad * 0.5).tan());
     for (body_idx, (body, snap)) in scene.bodies.iter().zip(scene.snapshots.iter()).enumerate() {
         let solar_frame = scene.body_solar_frame(body_idx);
         append_body_passes(
             scene,
-            &mut lists,
+            lists,
             body,
             snap,
             &solar_frame,
@@ -101,6 +207,8 @@ pub fn build_draw_lists_with_radar(
             half_tan,
             lens,
             overlays,
+            isolation,
+            cached_view,
             radar_ctx.as_ref(),
         );
     }
@@ -117,8 +225,6 @@ pub fn build_draw_lists_with_radar(
             radar_ctx.as_ref(),
         );
     }
-
-    lists
 }
 
 fn scale_point_alphas(points: &mut [PointInstance], factor: f32) {
@@ -145,7 +251,9 @@ fn append_body_passes(
     viewport_h: f32,
     half_tan: f64,
     lens: TelemetryLens,
-    overlays: OverlayVisibility,
+    overlays: &OverlayState,
+    isolation: &ChainIsolationMask,
+    overlay_cache: Option<&OverlayRenderCache>,
     radar_ctx: Option<&RadarRenderContext<'_>>,
 ) {
     let is_focused = body.node.id == camera.focus_body;
@@ -185,24 +293,36 @@ fn append_body_passes(
     }
 
     let body_radar = radar_ctx.filter(|_| is_focused);
+    let radar_morph = body_radar.map_or(0.0, |ctx| ctx.morph);
+    let dot_size_px = compute_surface_dot_size_px(
+        body.node.radius_km,
+        dist_km,
+        viewport_h,
+        camera.fov_y_rad,
+        snap.visible_lod_count,
+        radar_morph,
+    );
+    let cached_earth_rgb = overlay_cache.map(|c| c.earth_lod_base_rgb.as_slice());
     append_body_surface_nodes(
-        scene, &mut lists.points, body, snap, solar_frame, eye_km, lens, body_radar,
+        scene,
+        &mut lists.points,
+        body,
+        snap,
+        solar_frame,
+        eye_km,
+        lens,
+        overlays,
+        isolation,
+        cached_earth_rgb,
+        dot_size_px,
+        body_radar,
     );
     if let Some(ctx) = body_radar {
         append_radar_range_rings(&mut lists.points, ctx, body.node.id, body.node.radius_km);
     }
     if body.node.id == EARTH_ID && snap.visible_lod_count > 0 {
-        append_earth_logistics_overlays_radar(
-            &mut lists.points,
-            &mut lists.icons,
-            &scene.earth_telemetry.logistics,
-            &body.unit_positions,
-            snap.heliocentric_km,
-            body.node.radius_km,
-            snap.orientation,
-            eye_km,
-            overlays,
-            body_radar,
+        append_earth_overlays(
+            scene, lists, body, snap, eye_km, overlays, isolation, overlay_cache, body_radar,
         );
     }
 
@@ -214,6 +334,48 @@ fn append_body_passes(
     if radar_ctx.is_some() && !is_focused {
         scale_point_alphas(&mut lists.points[body_pt_start..], fade_out);
         scale_icon_alphas(&mut lists.icons[body_icon_start..], fade_out);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_earth_overlays(
+    scene: &SceneState,
+    lists: &mut FrameDrawLists,
+    body: &BodyCache,
+    snap: &BodySnapshot,
+    eye_km: DVec3,
+    overlays: &OverlayState,
+    isolation: &ChainIsolationMask,
+    overlay_cache: Option<&OverlayRenderCache>,
+    body_radar: Option<&RadarRenderContext<'_>>,
+) {
+    if let Some(c) = overlay_cache {
+        let active_radar = body_radar.filter(|ctx| ctx.morph > 0.0);
+        project_precomputed_idle_dots_radar(
+            &mut lists.points, &c.idle_dots_local, snap.heliocentric_km, body.node.radius_km,
+            snap.orientation, eye_km, active_radar,
+        );
+        if overlays.show_chokepoints {
+            append_earth_chokepoint_and_stalled_icons_radar(
+                &mut lists.icons, &scene.earth_telemetry.logistics, &body.unit_positions,
+                snap.heliocentric_km, body.node.radius_km, snap.orientation, eye_km, body_radar,
+            );
+        }
+        project_precomputed_dashes_radar(
+            &mut lists.dashes, &c.dashes_local, snap.heliocentric_km, body.node.radius_km,
+            snap.orientation, eye_km, body_radar,
+        );
+    } else {
+        append_earth_overlay_context_radar(
+            &mut lists.points, &mut lists.icons, &scene.earth_telemetry.logistics,
+            &scene.earth_telemetry.power, isolation, &body.unit_positions, snap.heliocentric_km,
+            body.node.radius_km, snap.orientation, eye_km, overlays, body_radar,
+        );
+        append_earth_flow_dashes_radar(
+            &mut lists.dashes, overlays, &scene.earth_telemetry.logistics,
+            &scene.earth_telemetry.power, isolation, &body.unit_positions, snap.heliocentric_km,
+            body.node.radius_km, snap.orientation, eye_km, body_radar,
+        );
     }
 }
 
@@ -303,6 +465,10 @@ fn append_body_surface_nodes(
     solar_frame: &BodySolarFrame,
     eye_km: DVec3,
     lens: TelemetryLens,
+    overlays: &OverlayState,
+    isolation: &ChainIsolationMask,
+    cached_earth_rgb: Option<&[[f32; 3]]>,
+    dot_size_px: f32,
     radar_ctx: Option<&RadarRenderContext<'_>>,
 ) {
     let count = (snap.visible_lod_count as usize).min(body.lod_unit_positions.len());
@@ -311,41 +477,98 @@ fn append_body_surface_nodes(
     }
 
     let radius_km = body.node.radius_km;
+    let radius_f32 = radius_km as f32;
     let center_km = snap.heliocentric_km;
+    let center_rte = (center_km - eye_km).as_vec3();
     let orient = snap.orientation;
+    let orient_mat = Mat3::from_quat(orient.as_quat());
     let is_earth = body.node.id == EARTH_ID;
+    let use_cached_rgb = is_earth
+        && cached_earth_rgb.is_some_and(|table| table.len() >= count);
 
-    out.reserve(count);
+    let (eye_local_dir, cull_3d, horizon_cos) = if radar_ctx.is_none() {
+        let rel_eye_local = orient.conjugate() * (eye_km - center_km);
+        let dist_km = rel_eye_local.length().max(1.0);
+        let cull = dist_km > radius_km * 1.02;
+        let h_cos = ((radius_km / dist_km).min(1.0) - NODE_HORIZON_CULL_MARGIN) as f32;
+        ((rel_eye_local / dist_km).as_vec3(), cull, h_cos)
+    } else {
+        (glam::Vec3::ZERO, false, -2.0)
+    };
+
+    out.reserve(if cull_3d { count / 2 + 16 } else { count });
     for rank in 0..count {
-        let unit_pos = body.lod_unit_positions[rank];
+        let unit_f32 = body.lod_unit_positions_f32[rank];
+        if cull_3d && unit_f32.dot(eye_local_dir) < horizon_cos {
+            continue;
+        }
         let node_index = body.lod_node_indices[rank];
         let (pos_rte, normal_world) = if let Some(ctx) = radar_ctx {
+            let unit_pos = body.lod_unit_positions[rank];
             let (pos, _) = ctx.morph_surface_pos_rte(unit_pos, center_km, radius_km, 1.0, orient);
             (pos, [0.0, 0.0, 0.0])
         } else {
-            let n_world = orient * unit_pos;
-            let pos = (center_km + n_world * radius_km - eye_km).as_vec3();
-            (pos, n_world.as_vec3().to_array())
+            let n_w = orient_mat * unit_f32;
+            (center_rte + n_w * radius_f32, n_w.to_array())
         };
 
-        let meta = is_earth
-            .then(|| scene.earth_telemetry.node_meta.get(node_index as usize))
-            .flatten();
-        let utility = is_earth
-            .then(|| scene.earth_telemetry.utility_snapshots.get(node_index as usize))
-            .flatten();
-        let rgb = evaluate_node_lens_color(
-            lens,
-            body.lod_geo_rgb[rank],
-            unit_pos,
-            solar_frame,
-            meta,
-            utility,
-        );
+        let mut rgb = if use_cached_rgb {
+            let mut base = cached_earth_rgb.expect("checked len")[rank];
+            if overlays.show_terminator {
+                let insol = scene
+                    .earth_telemetry
+                    .node_meta
+                    .get(node_index as usize)
+                    .map_or(1.0, |m| m.local_insolation_factor);
+                base = apply_terminator_overlay(
+                    base, body.lod_unit_positions[rank], solar_frame, insol,
+                );
+            }
+            if overlays.show_power
+                && let Some(u) = scene.earth_telemetry.utility_snapshots.get(node_index as usize)
+            {
+                base = apply_power_grid_node_accent(base, u);
+            }
+            base
+        } else {
+            let meta = is_earth
+                .then(|| scene.earth_telemetry.node_meta.get(node_index as usize))
+                .flatten();
+            let utility = is_earth
+                .then(|| scene.earth_telemetry.utility_snapshots.get(node_index as usize))
+                .flatten();
+            let potential_ratio = if is_earth && lens == TelemetryLens::Potential {
+                scene.earth_telemetry.potentials.evaluate_node_ratio(
+                    node_index as usize,
+                    overlays.potential_metric,
+                    &overlays.resource_enabled,
+                    overlays.tier_filter,
+                )
+            } else {
+                None
+            };
+            evaluate_composed_node_color(
+                lens,
+                body.lod_geo_rgb[rank],
+                body.lod_unit_positions[rank],
+                solar_frame,
+                meta,
+                utility,
+                potential_ratio,
+                overlays,
+            )
+        };
+        if is_earth && isolation.active && !isolation.node_highlighted(node_index) {
+            rgb = [
+                rgb[0] * ISOLATION_NODE_DIM_MULT,
+                rgb[1] * ISOLATION_NODE_DIM_MULT,
+                rgb[2] * ISOLATION_NODE_DIM_MULT,
+            ];
+        }
 
         out.push(PointInstance {
             pos_rte: pos_rte.to_array(),
-            size_px: SURFACE_NODE_DOT_SIZE_PX,
+            size_px: dot_size_px,
             normal_world,
             node_id: node_index,
             color_rgba: [rgb[0], rgb[1], rgb[2], 0.96],

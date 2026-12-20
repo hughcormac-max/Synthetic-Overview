@@ -246,10 +246,24 @@ pub struct UtilityStepSummary {
     pub fuel_burned_kt_this_hour: [f64; 4],
 }
 
+/// Per-edge signed hourly power flow emitted by `step_hourly_utilities`.
+///
+/// Sign convention: `flow_gw > 0.0` flows `node_a -> node_b`; `flow_gw < 0.0` flows `node_b -> node_a`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PowerCorridorFlow {
+    pub corridor_id: CorridorId,
+    pub node_a: SurfaceNodeId,
+    pub node_b: SurfaceNodeId,
+    pub flow_gw: f32,
+    pub capacity_gw: f32,
+    pub operational: bool,
+}
+
 /// Persistent ECS telemetry resource updated in place each hour (reusing `Vec` capacity).
 #[derive(Resource, Debug, Clone, Default)]
 pub struct UtilityStepTelemetry {
     pub summary: UtilityStepSummary,
     pub grids: Vec<ConnectedPowerGridTelemetry>,
     pub body_nodes: HashMap<AstroNodeId, Vec<NodeUtilitySnapshot>>,
+    pub power_corridor_flows: Vec<PowerCorridorFlow>,
 }

@@ -5,6 +5,7 @@
 pub mod assertions;
 pub mod image_checks;
 pub mod input_bridge;
+pub mod overlays_scenario;
 pub mod pick_probe;
 pub mod runner;
 pub mod scenario;

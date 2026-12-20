@@ -102,9 +102,10 @@ mod tests {
     use super::*;
     use crate::camera::RteCamera;
     use crate::corridors::{
-        OverlayVisibility, append_earth_chokepoint_and_stalled_icons,
+        append_earth_chokepoint_and_stalled_icons,
         append_earth_chokepoint_and_stalled_icons_radar, append_earth_corridor_dots_radar,
     };
+    use crate::overlay_state::OverlayState;
     use crate::logistics_cache::{
         CachedChokepoint, CachedCorridor, CachedStalledCargo, LogisticsOverlayCache,
     };
@@ -146,11 +147,15 @@ mod tests {
             corridors: vec![CachedCorridor {
                 id: CorridorId(1),
                 mode: TransportMode::Rail,
+                origin_node: 1,
+                dest_node: 4,
                 path_nodes: vec![1, 4],
                 distance_km: 1_100.0,
                 delay_days: 1,
                 in_transit_kt: 10.0,
+                flows: Vec::new(),
             }],
+            feeder_flows: Vec::new(),
             chokepoints: vec![
                 CachedChokepoint {
                     id: ChokepointId(1),
@@ -299,8 +304,8 @@ mod tests {
             &scene,
             &cam,
             vp,
-            TelemetryLens::BoneWhite,
-            OverlayVisibility::default(),
+            TelemetryLens::Geography,
+            crate::corridors::OverlayVisibility::default(),
             None,
             None,
         );
@@ -309,12 +314,13 @@ mod tests {
         disengaged.exit();
         scene.update_lod_counts_with_radar(&cam, vp, Some(&disengaged));
         assert_eq!(scene.snapshots[earth_idx].visible_lod_count, baseline_lod);
+        let default_ov = OverlayState::default();
         let disengaged_draws = build_draw_lists_with_radar(
             &scene,
             &cam,
             vp,
-            TelemetryLens::BoneWhite,
-            OverlayVisibility::default(),
+            TelemetryLens::Geography,
+            &default_ov,
             None,
             None,
             Some(&disengaged),
@@ -331,7 +337,7 @@ mod tests {
             &cam,
             vp,
             TelemetryLens::Geography,
-            OverlayVisibility::default(),
+            &default_ov,
             None,
             Some(PickTarget::SurfaceNode(SurfaceNodeId { body_id: EARTH_ID, node_index: 0 })),
             Some(&morphing),
@@ -358,8 +364,8 @@ mod tests {
             &scene,
             &cam,
             vp,
-            TelemetryLens::BoneWhite,
-            OverlayVisibility::default(),
+            TelemetryLens::Geography,
+            &default_ov,
             None,
             Some(PickTarget::SurfaceNode(SurfaceNodeId { body_id: EARTH_ID, node_index: 0 })),
             Some(&full),

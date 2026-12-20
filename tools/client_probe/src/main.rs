@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand, ValueEnum};
 use client_probe::assertions::BaselineConfig;
 use client_probe::image_checks::{diff_images, load_png, write_diff_heatmap};
+use client_probe::overlays_scenario::build_overlays_scenario;
 use client_probe::runner::run_scenario;
 use client_probe::scenario::{
     ProbeTextureFormat, RadarPatch, ScenarioFile, ScenarioLens, ScenarioStep, StatePatch,
@@ -16,19 +17,17 @@ use client_probe::scope_a_scenario::build_scope_a_scenario;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliLens {
-    BoneWhite,
     Geography,
-    SovereigntyPop,
-    SolarPowerGrid,
+    Potential,
+    DarkNeutral,
 }
 
 impl From<CliLens> for ScenarioLens {
     fn from(value: CliLens) -> Self {
         match value {
-            CliLens::BoneWhite => Self::BoneWhite,
             CliLens::Geography => Self::Geography,
-            CliLens::SovereigntyPop => Self::SovereigntyPop,
-            CliLens::SolarPowerGrid => Self::SolarPowerGrid,
+            CliLens::Potential => Self::Potential,
+            CliLens::DarkNeutral => Self::DarkNeutral,
         }
     }
 }
@@ -63,7 +62,7 @@ enum Commands {
         scenario: Option<PathBuf>,
         #[arg(long, default_value = "Earth")]
         body: String,
-        #[arg(long, value_enum, default_value_t = CliLens::BoneWhite)]
+        #[arg(long, value_enum, default_value_t = CliLens::Geography)]
         lens: CliLens,
         #[arg(long)]
         yaw_deg: Option<f64>,
@@ -119,6 +118,15 @@ enum Commands {
     /// Run the built-in Scope A multi-window telemetry UI capture suite (1440x900 + 960x600).
     ScopeA {
         #[arg(long, default_value = "target/captures/scope_a")]
+        out_dir: PathBuf,
+        #[arg(long, default_value_t = false)]
+        software: bool,
+        #[arg(long, value_enum, default_value_t = CliFormat::Rgba8)]
+        format: CliFormat,
+    },
+    /// Run the built-in vector/flow/distribution visual overlays capture suite.
+    Overlays {
+        #[arg(long, default_value = "target/captures/overlays")]
         out_dir: PathBuf,
         #[arg(long, default_value_t = false)]
         software: bool,
@@ -232,6 +240,14 @@ fn dispatch(command: Commands) -> Result<(), String> {
         } => {
             let sc = build_scope_a_scenario(software, format.into());
             run_suite_scenario("scope-a", &sc, &out_dir)
+        }
+        Commands::Overlays {
+            out_dir,
+            software,
+            format,
+        } => {
+            let sc = build_overlays_scenario(software, format.into());
+            run_suite_scenario("overlays", &sc, &out_dir)
         }
         Commands::Diff {
             a,

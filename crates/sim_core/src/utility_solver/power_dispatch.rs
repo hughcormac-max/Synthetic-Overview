@@ -177,6 +177,7 @@ fn fuel_summary_slot(source: PowerSourceKind) -> Option<usize> {
 pub(super) fn charge_storage(
     storage_stacks: &[usize],
     surplus_gw: f64,
+    nodes: &mut [NodeWork],
     stacks: &mut [StackWork],
     presets: &[UtilityPresetSpec],
     caps: &mut Vec<(usize, f64, f64, f64)>,
@@ -207,6 +208,7 @@ pub(super) fn charge_storage(
         let c = absorb * scale;
         let sw = &mut stacks[s_idx];
         sw.stored_energy_gwh = (sw.stored_energy_gwh + c * eta).min(cap_gwh);
+        nodes[sw.node_idx as usize].power_charge_gw += c;
         total += c;
     }
     total

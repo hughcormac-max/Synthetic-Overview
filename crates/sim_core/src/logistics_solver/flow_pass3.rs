@@ -2,10 +2,12 @@
 //! destination headroom, corridor/feeder capacities, chokepoint daily caps, `ScalarFleetPool`
 //! limits, and origin fuel stockpiles, followed by strictly mass-conserved commit.
 
-use crate::logistics::{CargoBatch, SurfaceLogisticsGraph};
+use crate::logistics::{CargoBatch, SurfaceLogisticsGraph, TransportMode};
 use crate::logistics_solver::flow::pipeline_loss_fraction;
 use crate::logistics_solver::scratch::{CELL_COUNT, LogisticsSolverScratch, cell_flat_idx};
-use crate::logistics_solver::types::LogisticsSolverConfig;
+use crate::logistics_solver::types::{
+    CorridorFlowRecord, FeederFlowRecord, LogisticsSolverConfig, LogisticsStepTelemetry,
+};
 use crate::resources::{CommodityTier, ResourceCategory};
 use crate::types::OrganisationId;
 
@@ -17,6 +19,7 @@ pub(super) fn run_pass3_normalize_and_commit(
     config: &LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
+    telemetry: &mut LogisticsStepTelemetry,
 ) {
     if scratch.candidates.is_empty() {
         return;
@@ -24,7 +27,7 @@ pub(super) fn run_pass3_normalize_and_commit(
     scratch.prepare_pass3_buffers(graph.corridors.len(), graph.chokepoints.len());
     accumulate_demands(graph, scratch);
     compute_scale_factors(config, graph, scratch);
-    commit_normalized_flows(day, config, graph, scratch);
+    commit_normalized_flows(day, config, graph, scratch, telemetry);
 }
 
 fn accumulate_demands(graph: &SurfaceLogisticsGraph, scratch: &mut LogisticsSolverScratch) {
@@ -116,6 +119,7 @@ fn commit_normalized_flows(
     config: &LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
+    telemetry: &mut LogisticsStepTelemetry,
 ) {
     let cand_len = scratch.candidates.len();
     for i in 0..cand_len {
@@ -125,7 +129,7 @@ fn commit_normalized_flows(
         if mass_kt <= MASS_EPS {
             continue;
         }
-        apply_committed_flow(day, &cand, mass_kt, config, graph, scratch);
+        apply_committed_flow(day, &cand, mass_kt, config, graph, scratch, telemetry);
     }
 }
 
@@ -204,6 +208,7 @@ fn apply_committed_flow(
     config: &LogisticsSolverConfig,
     graph: &mut SurfaceLogisticsGraph,
     scratch: &mut LogisticsSolverScratch,
+    telemetry: &mut LogisticsStepTelemetry,
 ) {
     let ci = cand.commodity.category.index();
     let ti = cand.commodity.tier.index();
@@ -228,6 +233,24 @@ fn apply_committed_flow(
     }
 
     scratch.summary_acc.add_dispatch(cand.mode, mass_kt);
+    let origin = scratch.nodes[cand.origin_slot].id;
+    let destination = scratch.nodes[cand.dest_slot].id;
+    if let Some(c_idx) = cand.corridor_idx {
+        telemetry.corridor_daily_flows.push(CorridorFlowRecord {
+            corridor_id: graph.corridors[c_idx].id,
+            origin,
+            destination,
+            commodity: cand.commodity,
+            mass_kt,
+        });
+    } else if cand.mode == TransportMode::LocalFeeder {
+        telemetry.feeder_flows.push(FeederFlowRecord {
+            origin,
+            destination,
+            commodity: cand.commodity,
+            mass_kt,
+        });
+    }
 
     if cand.delay_days == 0 {
         let loss_frac = pipeline_loss_fraction(cand.mode, cand.distance_km, config);

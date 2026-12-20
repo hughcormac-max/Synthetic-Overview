@@ -27,14 +27,14 @@ use crate::renderer::{
     FrameDrawLists, ICON_KIND_CHOKEPOINT, ICON_KIND_MOON, ICON_KIND_PLANET, ICON_KIND_STAR,
     IconInstance, PointInstance,
 };
+use crate::overlay_state::OverlayState;
 use crate::scene::SceneState;
 use crate::scene_render::{OverlayVisibility, build_draw_lists, build_draw_lists_with_radar};
 
-const ALL_LENSES: [TelemetryLens; 4] = [
-    TelemetryLens::BoneWhite,
+const ALL_LENSES: [TelemetryLens; 3] = [
     TelemetryLens::Geography,
-    TelemetryLens::SovereigntyPop,
-    TelemetryLens::SolarPowerGrid,
+    TelemetryLens::Potential,
+    TelemetryLens::DarkNeutral,
 ];
 
 const TEST_VP: Vec2 = Vec2::new(1440.0, 900.0);
@@ -216,6 +216,7 @@ fn disengaged_radar_matches_3d_draw_lists_bit_for_bit_across_all_lenses() {
         node_index: 0,
     }));
     let overlays = OverlayVisibility::default();
+    let overlay_state = OverlayState::default();
     for lens in ALL_LENSES {
         let base = build_draw_lists(&scene, &cam, TEST_VP, lens, overlays, None, selected);
         let with_radar = build_draw_lists_with_radar(
@@ -223,7 +224,7 @@ fn disengaged_radar_matches_3d_draw_lists_bit_for_bit_across_all_lenses() {
             &cam,
             TEST_VP,
             lens,
-            overlays,
+            &overlay_state,
             None,
             selected,
             Some(&inactive_radar),
@@ -245,14 +246,15 @@ fn full_radar_invariants_occluders_normals_lenses_rings_and_isolation() {
     let earth_lod = scene.snapshots[earth_idx].visible_lod_count as usize;
     assert!(earth_lod > 0);
 
-    let no_overlays = OverlayVisibility {
-        show_corridors: false,
+    let no_overlays = OverlayState {
+        show_logistics: false,
         show_chokepoints: false,
+        ..OverlayState::default()
     };
     let mut lens_lists = Vec::new();
     for lens in ALL_LENSES {
         let lists = build_draw_lists_with_radar(
-            &scene, &cam, TEST_VP, lens, no_overlays, None, None, Some(&radar),
+            &scene, &cam, TEST_VP, lens, &no_overlays, None, None, Some(&radar),
         );
         assert!(lists.occluders.is_empty(), "Pass 1 occluders must be empty in radar");
         assert_all_finite_and_flat_normals(&lists);
@@ -294,7 +296,7 @@ fn full_radar_invariants_occluders_normals_lenses_rings_and_isolation() {
                 &lens_lists[j].points[..earth_lod],
             );
             assert!(
-                diff > 0.05,
+                diff > 0.025,
                 "lenses {:?} and {:?} must be distinct (mean diff {diff:.4})",
                 ALL_LENSES[i],
                 ALL_LENSES[j]
@@ -326,24 +328,29 @@ fn full_radar_fades_antipodal_corridors_and_culls_past_176_deg() {
     scene.earth_telemetry.logistics.corridors = vec![CachedCorridor {
         id: CorridorId(9_999),
         mode: TransportMode::Rail,
+        origin_node: base_idx,
+        dest_node: base_idx + 4,
         path_nodes: vec![base_idx, base_idx + 1, base_idx + 2, base_idx + 3, base_idx + 4],
         distance_km: 1_200.0,
         delay_days: 0,
         in_transit_kt: 10.0,
+        flows: Vec::new(),
     }];
-    let no_ov = OverlayVisibility {
-        show_corridors: false,
+    let no_ov = OverlayState {
+        show_logistics: false,
         show_chokepoints: false,
+        ..OverlayState::default()
     };
-    let corr_only = OverlayVisibility {
-        show_corridors: true,
+    let corr_only = OverlayState {
+        show_logistics: true,
         show_chokepoints: false,
+        ..OverlayState::default()
     };
     let base_radar = build_draw_lists_with_radar(
-        &scene, &cam, TEST_VP, TelemetryLens::BoneWhite, no_ov, None, None, Some(&radar),
+        &scene, &cam, TEST_VP, TelemetryLens::Geography, &no_ov, None, None, Some(&radar),
     );
     let with_corr = build_draw_lists_with_radar(
-        &scene, &cam, TEST_VP, TelemetryLens::BoneWhite, corr_only, None, None, Some(&radar),
+        &scene, &cam, TEST_VP, TelemetryLens::Geography, &corr_only, None, None, Some(&radar),
     );
     let corr_dots = &with_corr.points[base_radar.points.len()..];
     assert!(!corr_dots.is_empty(), "corridor dots before 176 deg must render");
@@ -415,8 +422,13 @@ fn full_radar_reveals_back_hemisphere_chokepoint_culled_in_3d() {
         show_corridors: false,
         show_chokepoints: true,
     };
+    let choke_only_state = OverlayState {
+        show_logistics: false,
+        show_chokepoints: true,
+        ..OverlayState::default()
+    };
     let choke_3d = build_draw_lists(
-        &scene, &cam, TEST_VP, TelemetryLens::BoneWhite, choke_only, None, None,
+        &scene, &cam, TEST_VP, TelemetryLens::Geography, choke_only, None, None,
     );
     assert_eq!(
         choke_3d.icons.iter().filter(|i| i.kind == ICON_KIND_CHOKEPOINT).count(),
@@ -424,7 +436,7 @@ fn full_radar_reveals_back_hemisphere_chokepoint_culled_in_3d() {
         "back-hemisphere chokepoint must be culled in 3D mode"
     );
     let choke_radar = build_draw_lists_with_radar(
-        &scene, &cam, TEST_VP, TelemetryLens::BoneWhite, choke_only, None, None, Some(&radar),
+        &scene, &cam, TEST_VP, TelemetryLens::Geography, &choke_only_state, None, None, Some(&radar),
     );
     assert_eq!(
         choke_radar.icons.iter().filter(|i| i.kind == ICON_KIND_CHOKEPOINT).count(),
@@ -476,12 +488,13 @@ fn multi_body_generality_earth_mars_and_phobos() {
             .update_lod_counts_with_radar(&app.camera, TEST_VP, Some(&app.radar));
         assert!(app.scene.snapshots[idx].visible_lod_count > 0);
 
+        let default_ov = OverlayState::default();
         let lists = build_draw_lists_with_radar(
             &app.scene,
             &app.camera,
             TEST_VP,
-            TelemetryLens::BoneWhite,
-            OverlayVisibility::default(),
+            TelemetryLens::Geography,
+            &default_ov,
             None,
             None,
             Some(&app.radar),

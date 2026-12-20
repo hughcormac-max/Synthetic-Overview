@@ -17,8 +17,8 @@ use wgpu::util::DeviceExt;
 use crate::renderer::buffer::DynamicBuffer;
 use crate::renderer::geometry::{OccluderInstance, generate_unit_sphere};
 use crate::renderer::pipelines::{
-    create_camera_binding, create_depth_occluder_pipeline, create_icon_pipeline,
-    create_point_pipeline,
+    create_camera_binding, create_dash_pipeline, create_depth_occluder_pipeline,
+    create_icon_pipeline, create_point_pipeline,
 };
 
 /// Reverse-Z 32-bit floating-point depth format for solar-system scale precision.
@@ -69,6 +69,22 @@ pub struct PointInstance {
     pub color_rgba: [f32; 4],
 }
 
+/// Per-instance GPU attributes for the Instanced Vector Flow Dash Pipeline (`flow_dashes.wgsl`).
+///
+/// Anchored at `anchor_rte` with tangent tip at `anchor_rte + tip_offset_rte`.
+/// Set `normal_world = [0.0, 0.0, 0.0]` for unculled AEQD Radar Mode dashes.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct DashInstance {
+    pub anchor_rte: [f32; 3],
+    pub width_px: f32,
+    pub tip_offset_rte: [f32; 3],
+    pub min_length_px: f32,
+    pub normal_world: [f32; 3],
+    pub perp_offset_px: f32,
+    pub color_rgba: [f32; 4],
+}
+
 /// Per-instance GPU attributes for the Instanced SDF Icon Pipeline (`AstroNode` beacons, brackets).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -88,6 +104,7 @@ pub struct FrameDrawLists {
     pub camera_uniform: CameraUniform,
     pub occluders: Vec<OccluderInstance>,
     pub points: Vec<PointInstance>,
+    pub dashes: Vec<DashInstance>,
     pub icons: Vec<IconInstance>,
 }
 
@@ -107,9 +124,11 @@ pub struct SceneRenderer {
     sphere_index_count: u32,
     occluder_pipeline: wgpu::RenderPipeline,
     point_pipeline: wgpu::RenderPipeline,
+    dash_pipeline: wgpu::RenderPipeline,
     icon_pipeline: wgpu::RenderPipeline,
     occluder_instances: DynamicBuffer,
     point_instances: DynamicBuffer,
+    dash_instances: DynamicBuffer,
     icon_instances: DynamicBuffer,
     depth_view: wgpu::TextureView,
     depth_size: [u32; 2],
@@ -140,6 +159,8 @@ impl SceneRenderer {
             create_depth_occluder_pipeline(device, &camera_layout, color_format, DEPTH_FORMAT);
         let point_pipeline =
             create_point_pipeline(device, &camera_layout, color_format, DEPTH_FORMAT);
+        let dash_pipeline =
+            create_dash_pipeline(device, &camera_layout, color_format, DEPTH_FORMAT);
         let icon_pipeline =
             create_icon_pipeline(device, &camera_layout, color_format, DEPTH_FORMAT);
 
@@ -154,6 +175,12 @@ impl SceneRenderer {
             "point_instances",
             wgpu::BufferUsages::VERTEX,
             (size_of::<PointInstance>() * 65_536) as u64,
+        );
+        let dash_instances = DynamicBuffer::new(
+            device,
+            "dash_instances",
+            wgpu::BufferUsages::VERTEX,
+            (size_of::<DashInstance>() * 16_384) as u64,
         );
         let icon_instances = DynamicBuffer::new(
             device,
@@ -174,9 +201,11 @@ impl SceneRenderer {
             sphere_index_count: sphere.indices.len() as u32,
             occluder_pipeline,
             point_pipeline,
+            dash_pipeline,
             icon_pipeline,
             occluder_instances,
             point_instances,
+            dash_instances,
             icon_instances,
             depth_view,
             depth_size: [safe_w, safe_h],
@@ -215,6 +244,7 @@ impl SceneRenderer {
         let point_count = self
             .point_instances
             .write_slice(device, queue, &frame.points);
+        let dash_count = self.dash_instances.write_slice(device, queue, &frame.dashes);
         let icon_count = self.icon_instances.write_slice(device, queue, &frame.icons);
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -260,7 +290,15 @@ impl SceneRenderer {
             pass.draw(0..6, 0..point_count);
         }
 
-        // Pass 3: Instanced SDF Icon Pipeline.
+        // Pass 3: Instanced Vector Flow Dash Pipeline.
+        if dash_count > 0 {
+            pass.set_pipeline(&self.dash_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.dash_instances.slice_all());
+            pass.draw(0..6, 0..dash_count);
+        }
+
+        // Pass 4: Instanced SDF Icon Pipeline.
         if icon_count > 0 {
             pass.set_pipeline(&self.icon_pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
